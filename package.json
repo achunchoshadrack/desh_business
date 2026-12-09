@@ -1,0 +1,49 @@
+{
+  "name": "gods-firm-ltd-desktop",
+  "version": "1.0.0",
+  "description": "Desktop app for God's Firm Ltd",
+  "author": "Shadow Supply Global",
+  "main": "electron-main.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.shadowsupplyglobal.deshbusiness",
+    "productName": "God's Firm Ltd",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron-main.cjs",
+      "package.json",
+      "logo.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "build/prerequisites/VC_redist.x64.exe",
+        "to": "VC_redist.x64.exe"
+      }
+    ],
+    "win": {
+      "icon": "logo.png",
+      "target": "nsis",
+      "artifactName": "Gods-Firm-Ltd-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "God's Firm Ltd",
+      "include": "build/installer.nsh"
+    }
+  }
+}

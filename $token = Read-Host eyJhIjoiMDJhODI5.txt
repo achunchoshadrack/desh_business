@@ -1,0 +1,7 @@
+$token = Read-Host "eyJhIjoiMDJhODI5MTRlOWQzZjM1ODNjMWIzZmI4ZTQ1OGRmNzEiLCJ0IjoiYjU0MGI4OTMtZDY0MC00NGQ4LWIyODQtZTQyM2ExYWRlMDdlIiwicyI6Ik4yWmlaalZoWVRndE9EY3haQzAwWm1JMkxUazNZbVl0WWpSbFlqRmpNelF5TldReFpHRTNNVE5sT0RJdE5ETmpOaTAwT0RjM0xXRXdNREl0WlRFMFptVTFNV1kwTW1GaSJ9"
+
+Set-Content `
+-Path "C:\cloudflared\desh-cs-token" `
+-Value $token
+
+Remove-Variable token
