@@ -68,6 +68,7 @@ function branch_page_header($title) {
     if ($canManage) echo '<li><a href="purchases.php">🛒 Purchases</a></li>';
     echo '<li><a href="inventory.php">📋 Inventory</a></li>';
     if ($canManage) echo '<li><a href="stock_correction.php">⚖️ Stocks Correction</a></li>';
+    if (in_array($role, ['central_admin','branch_boss','branch_admin'], true)) echo '<li><a href="stock_transfers.php">↔️ Stock Transfers</a></li>';
     echo '<li><a href="record_sales.php">💰 Record Sales</a></li>';
     echo '<li><a href="sales.php">💰 Sales</a></li>';
     if (in_array($role, ['central_admin','branch_boss','branch_admin','cashier'], true)) echo '<li><a href="payments.php">💳 Payments</a></li>';

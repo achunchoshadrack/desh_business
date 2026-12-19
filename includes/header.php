@@ -59,6 +59,7 @@ $pageTitle = $pageTitle ?? ($company['company_name'] ?? 'Gods Firm Ltd');
                 <li><a href="purchases.php">🛒 Purchases</a></li>
                 <li><a href="inventory.php">📋 Inventory</a></li>
                 <li><a href="stock_correction.php">⚖️ Stocks Correction</a></li>
+                <li><a href="stock_transfers.php">↔️ Stock Transfers</a></li>
                 <li><a href="workers.php">👥 Workers</a></li>
                 <li><a href="production.php">🏭 Production</a></li>
                 <li><a href="supplies.php">🔧 Supplies</a></li>
