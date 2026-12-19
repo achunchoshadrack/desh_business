@@ -1,4 +1,4 @@
-<?php if (hasRole('admin') || (isset($_SESSION["role"]) && in_array($_SESSION["role"], ["worker", "production_manager"], true))): ?>
+<?php if (hasRole('admin') || (isset($_SESSION["role"]) && in_array($_SESSION["role"], ["worker", "production_manager", "production_sales_delivery_manager", "cashier"], true))): ?>
         </main>
     </div>
 <?php else: ?>
@@ -41,15 +41,28 @@
             const layout = sidebar && sidebar.closest(".layout");
 
             if (sidebarToggle && sidebar && layout) {
+                const mobileQuery = window.matchMedia("(max-width: 1100px)");
+
                 const setSidebarOpen = function(isOpen) {
-                    layout.classList.toggle("sidebar-open", isOpen);
+                    if (!mobileQuery.matches) {
+                        layout.classList.toggle("sidebar-collapsed", !isOpen);
+                        document.body.classList.toggle("sidebar-collapsed", !isOpen);
+                        layout.classList.remove("sidebar-open");
+                    } else {
+                        layout.classList.toggle("sidebar-open", isOpen);
+                        layout.classList.remove("sidebar-collapsed");
+                        document.body.classList.remove("sidebar-collapsed");
+                    }
                     sidebarToggle.setAttribute("aria-expanded", String(isOpen));
                     sidebarToggle.setAttribute("aria-label", isOpen ? "Hide sidebar" : "Show sidebar");
                     sidebarToggle.textContent = isOpen ? "<" : ">";
                 };
 
                 sidebarToggle.addEventListener("click", function() {
-                    setSidebarOpen(!layout.classList.contains("sidebar-open"));
+                    const isOpen = !mobileQuery.matches
+                        ? !layout.classList.contains("sidebar-collapsed")
+                        : layout.classList.contains("sidebar-open");
+                    setSidebarOpen(!isOpen);
                 });
 
                 document.addEventListener("keydown", function(event) {
@@ -65,6 +78,11 @@
                         setSidebarOpen(false);
                     }
                 });
+
+                setSidebarOpen(!mobileQuery.matches);
+                mobileQuery.addEventListener("change", function() {
+                    setSidebarOpen(!mobileQuery.matches);
+                });
             }
 
             if (hamburger && navLinks) {
@@ -78,6 +96,22 @@
                         hamburger.classList.remove("active");
                         navLinks.classList.remove("active");
                     }
+                });
+            }
+
+            if (window.matchMedia("(max-width: 768px)").matches) {
+                document.querySelectorAll("table.table").forEach(function(table) {
+                    const headers = Array.from(table.querySelectorAll("thead th")).map(function(header) {
+                        return header.textContent.trim();
+                    });
+
+                    table.querySelectorAll("tbody tr").forEach(function(row) {
+                        Array.from(row.children).forEach(function(cell, index) {
+                            if (!cell.hasAttribute("colspan")) {
+                                cell.setAttribute("data-label", headers[index] || "");
+                            }
+                        });
+                    });
                 });
             }
         });

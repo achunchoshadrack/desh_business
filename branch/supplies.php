@@ -1,0 +1,10 @@
+<?php
+require_once __DIR__ . '/includes/bootstrap.php';
+branch_require_roles(['central_admin','branch_boss','branch_admin']);
+$db=branch_db();$message='';$error='';
+$db->exec("CREATE TABLE IF NOT EXISTS supplies (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(100) NOT NULL, description TEXT NULL, quantity DECIMAL(10,2) NOT NULL DEFAULT 0, unit VARCHAR(30) NULL, status VARCHAR(20) NOT NULL DEFAULT 'active')");
+if($_SERVER['REQUEST_METHOD']==='POST'){if(!branch_verify_csrf())$error='Session expired.';else{$name=trim($_POST['name']??'');$qty=(float)($_POST['quantity']??0);if($name===''||$qty<0)$error='Enter valid supply details.';else{$db->prepare("INSERT INTO supplies (name,description,quantity,unit) VALUES (?,?,?,?)")->execute([$name,trim($_POST['description']??''),$qty,trim($_POST['unit']??'')]);$message='Supply added.';}}}
+$rows=$db->query("SELECT * FROM supplies ORDER BY name")->fetchAll();branch_page_header('Supplies');
+echo'<h2>Branch Supplies</h2>';if($message)echo'<div class="success-message">'.branch_h($message).'</div>';if($error)echo'<div class="error-message">'.branch_h($error).'</div>';
+echo'<div class="card"><h3>Add Supply</h3><form method="post">'.branch_csrf_field().'<div class="form-group"><label>Name</label><input name="name" required></div><div class="form-group"><label>Description</label><textarea name="description"></textarea></div><div class="form-group"><label>Quantity</label><input type="number" step="0.01" min="0" name="quantity" required></div><div class="form-group"><label>Unit</label><input name="unit" placeholder="pcs, kg, boxes"></div><button class="btn btn-primary">Save Supply</button></form></div>';
+echo'<div class="card" style="margin-top:20px"><h3>Supplies</h3><table class="table"><thead><tr><th>Name</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>';foreach($rows as$r)echo'<tr><td>'.branch_h($r['name']).'</td><td>'.branch_h($r['description']).'</td><td>'.number_format((float)$r['quantity'],2).'</td><td>'.branch_h($r['unit']).'</td></tr>';if(!$rows)echo'<tr><td colspan="4">No supplies recorded.</td></tr>';echo'</tbody></table></div>';branch_page_footer();

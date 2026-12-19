@@ -63,8 +63,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_users']) && is
             $stmt->execute([$username, $hashedPassword, $email !== '' ? $email : null, $role, $fullName, $idNumber, $address]);
             $user_id = $pdo->lastInsertId();
 
-            // For admin, worker, and production_manager roles, create a worker record
-            if (isAdminRole($role) || in_array($role, ['worker', 'production_manager'], true)) {
+            // For employee roles, create a worker record
+            if (isAdminRole($role) || in_array($role, ['worker', 'production_manager', 'production_sales_delivery_manager', 'cashier'], true)) {
                 if ($salary <= 0) {
                     throw new Exception('Salary is required for this role.');
                 }
@@ -83,6 +83,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_users']) && is
                             break;
                         case 'production_manager':
                             $position = 'Production Manager';
+                            break;
+                        case 'production_sales_delivery_manager':
+                            $position = 'Production / Sales Delivery Manager';
+                            break;
+                        case 'cashier':
+                            $position = 'Cashier';
                             break;
                         case 'worker':
                             $position = 'Worker';
@@ -142,7 +148,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_user'])) {
                 $stmt->execute([$username, $email !== '' ? $email : null, $role, $user_id]);
 
                 // Handle worker record
-                if (isAdminRole($role) || in_array($role, ['worker', 'production_manager'], true)) {
+                if (isAdminRole($role) || in_array($role, ['worker', 'production_manager', 'production_sales_delivery_manager', 'cashier'], true)) {
                     if ($salary <= 0) {
                         throw new Exception('Salary is required for this role.');
                     }
@@ -161,6 +167,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_user'])) {
                                 break;
                             case 'production_manager':
                                 $position = 'Production Manager';
+                                break;
+                            case 'production_sales_delivery_manager':
+                                $position = 'Production / Sales Delivery Manager';
+                                break;
+                            case 'cashier':
+                                $position = 'Cashier';
                                 break;
                             case 'worker':
                                 $position = 'Worker';
@@ -269,6 +281,8 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
         <p><strong>BOSS (CEO):</strong> <?php echo $userStats['boss_ceo'] ?? 0; ?></p>
         <p><strong>Secretaries:</strong> <?php echo $userStats['secretary'] ?? 0; ?></p>
         <p><strong>Production Managers:</strong> <?php echo $userStats['production_manager'] ?? 0; ?></p>
+        <p><strong>Production / Sales Delivery Managers:</strong> <?php echo $userStats['production_sales_delivery_manager'] ?? 0; ?></p>
+        <p><strong>Cashiers:</strong> <?php echo $userStats['cashier'] ?? 0; ?></p>
         <p><strong>Workers:</strong> <?php echo $userStats['worker'] ?? 0; ?></p>
         <p><strong>Customers:</strong> <?php echo $userStats['customer'] ?? 0; ?></p>
     </div>
@@ -288,7 +302,6 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                         <label>Username:</label><br>
                         <input type="text" name="usernames[]" required>
                     </div>
-                    <?php endif; ?>
                     <div style="flex: 1; min-width: 200px;">
                         <label>Email (not required for customers):</label><br>
                         <input type="email" name="emails[]" required>
@@ -302,12 +315,14 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                     </div>
                     <div style="flex: 1; min-width: 150px;">
                         <label>Role:</label><br>
-                        <select name="roles[]" required onchange="toggleSalaryFields(this); toggleCustomerEmail(this)">
+                        <select name="roles[]" required class="no-searchable" onchange="toggleSalaryFields(this); toggleCustomerEmail(this)">
                             <option value="">Select Role</option>
                             <option value="admin">Administrator</option>
                             <option value="boss_ceo">BOSS (CEO)</option>
                             <option value="secretary">Secretary</option>
                             <option value="production_manager">Production Manager</option>
+                            <option value="production_sales_delivery_manager">Production / Sales Delivery Manager</option>
+                            <option value="cashier">Cashier</option>
                             <option value="worker">Worker</option>
                             <option value="customer">Customer</option>
                         </select>
@@ -329,6 +344,10 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                         <label>Address:</label><br>
                         <input type="text" name="addresses[]" autocomplete="street-address">
                     </div>
+                        <div style="flex: 1; min-width: 180px;">
+                            <label>Base Salary (XAF):</label><br>
+                            <input type="number" name="salaries[]" step="0.01" min="0" placeholder="Monthly base salary">
+                        </div>
                 </div>
                 <div class="salary-fields" style="display: none; margin-top: 10px;">
                     <div style="display: flex; gap: 10px; align-items: start; flex-wrap: wrap;">
@@ -340,6 +359,8 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                                 <option value="BOSS (CEO)">BOSS (CEO)</option>
                                 <option value="Secretary">Secretary</option>
                                 <option value="Production Manager">Production Manager</option>
+                                <option value="Production / Sales Delivery Manager">Production / Sales Delivery Manager</option>
+                                <option value="Cashier">Cashier</option>
                                 <option value="Production Supervisor">Production Supervisor</option>
                                 <option value="Quality Control Inspector">Quality Control Inspector</option>
                                 <option value="Warehouse Manager">Warehouse Manager</option>
@@ -356,10 +377,6 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                                 <option value="Assistant">Assistant</option>
                             </select>
                         </div>
-                        <div style="flex: 1; min-width: 150px;">
-                            <label>Salary (XAF):</label><br>
-                            <input type="number" name="salaries[]" step="0.01" min="0" placeholder="Monthly salary">
-                        </div>
                     </div>
                 </div>
             </div>
@@ -369,6 +386,7 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
         <button type="button" onclick="clearUsersForm()" class="btn btn-secondary">Clear Form</button>
     </form>
 </div>
+<?php endif; ?>
 
 <!-- Edit User Form -->
 <div id="editForm" style="display: none;" class="card">
@@ -387,12 +405,14 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
 
         <div class="form-group">
             <label for="edit_role">Role:</label>
-            <select id="edit_role" name="role" required onchange="toggleEditSalaryFields(); toggleEditCustomerEmail()">
+            <select id="edit_role" name="role" required class="no-searchable" onchange="toggleEditSalaryFields(); toggleEditCustomerEmail()">
                 <option value="">Select Role</option>
                 <option value="admin">Administrator</option>
                 <option value="boss_ceo">BOSS (CEO)</option>
                 <option value="secretary">Secretary</option>
                 <option value="production_manager">Production Manager</option>
+                <option value="production_sales_delivery_manager">Production / Sales Delivery Manager</option>
+                <option value="cashier">Cashier</option>
                 <option value="worker">Worker</option>
                 <option value="customer">Customer</option>
             </select>
@@ -463,6 +483,8 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                     'boss_ceo' => 'BOSS (CEO)',
                     'secretary' => 'Secretary',
                     'production_manager' => 'Production Manager',
+                    'production_sales_delivery_manager' => 'Production / Sales Delivery Manager',
+                    'cashier' => 'Cashier',
                     'worker' => 'Worker',
                     'customer' => 'Customer',
                 ][$user['role']] ?? $user['role']); ?></td>
@@ -578,9 +600,10 @@ function toggleSalaryFields(roleSelect) {
     const positionSelect = row.querySelector('select[name="positions[]"]');
 
     const selectedRole = roleSelect.value;
+    const isEmployeeRole = selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'production_manager' || selectedRole === 'production_sales_delivery_manager' || selectedRole === 'cashier';
 
-    // Show salary fields for admin, worker, and production_manager roles
-    if (selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'production_manager') {
+    // Show position fields for employee roles; base salary remains visible for every role.
+    if (isEmployeeRole) {
         salaryFields.style.display = 'block';
         salaryInput.required = true;
         positionSelect.required = false; // Position is optional, will use defaults
@@ -600,6 +623,12 @@ function toggleSalaryFields(roleSelect) {
                 case 'production_manager':
                     positionSelect.value = 'Production Manager';
                     break;
+                case 'production_sales_delivery_manager':
+                    positionSelect.value = 'Production / Sales Delivery Manager';
+                    break;
+                case 'cashier':
+                    positionSelect.value = 'Cashier';
+                    break;
                 case 'worker':
                     positionSelect.value = 'Worker';
                     break;
@@ -609,8 +638,6 @@ function toggleSalaryFields(roleSelect) {
         salaryFields.style.display = 'none';
         salaryInput.required = false;
         positionSelect.required = false;
-        // Clear values when hiding
-        salaryInput.value = '';
         positionSelect.value = '';
     }
 }
@@ -634,7 +661,7 @@ function toggleEditSalaryFields() {
     const selectedRole = roleSelect.value;
 
     // Show salary fields for admin, worker, and production_manager roles
-    if (selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'production_manager') {
+    if (selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'production_manager' || selectedRole === 'production_sales_delivery_manager' || selectedRole === 'cashier') {
         salaryFields.style.display = 'block';
         salaryInput.required = true;
         positionInput.required = false; // Position is optional, will use defaults
@@ -654,8 +681,14 @@ function toggleEditSalaryFields() {
                 case 'production_manager':
                     positionInput.value = 'Production Manager';
                     break;
+                case 'production_sales_delivery_manager':
+                    positionInput.value = 'Production / Sales Delivery Manager';
+                    break;
                 case 'worker':
                     positionInput.value = 'Worker';
+                    break;
+                case 'cashier':
+                    positionInput.value = 'Cashier';
                     break;
             }
         }

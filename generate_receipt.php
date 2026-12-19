@@ -217,6 +217,7 @@ ob_start();
         }
         @media print {
             body { padding: 0; }
+            .receipt-preview-actions { display: none !important; }
             .invoice { max-width: none; }
             .invoice-copy {
                 min-height: 0;
@@ -318,9 +319,11 @@ ob_start();
     </table>
 </main>
 <?php endfor; ?>
-<?php if ($is_preview): ?>
-<script>window.onload = function () { window.print(); };</script>
-<?php endif; ?>
+    <?php if ($is_preview): ?>
+    <div class="receipt-preview-actions" style="position:fixed;top:12px;right:12px;z-index:1000;">
+        <button type="button" onclick="window.print()" style="padding:8px 14px;border:0;border-radius:4px;background:#17a2b8;color:#fff;cursor:pointer;">Print Receipt</button>
+    </div>
+    <?php endif; ?>
 </body>
 </html>
 <?php

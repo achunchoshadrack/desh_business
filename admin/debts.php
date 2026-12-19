@@ -3,6 +3,17 @@ require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
 
+$paymentColumns = $pdo->query('SHOW COLUMNS FROM payments')->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('validation_status', $paymentColumns, true)) {
+    $pdo->exec("ALTER TABLE payments ADD COLUMN validation_status ENUM('pending','received') NOT NULL DEFAULT 'received'");
+}
+if (!in_array('received_by', $paymentColumns, true)) {
+    $pdo->exec('ALTER TABLE payments ADD COLUMN received_by INT NULL');
+}
+if (!in_array('received_at', $paymentColumns, true)) {
+    $pdo->exec('ALTER TABLE payments ADD COLUMN received_at DATETIME NULL');
+}
+
 $purchaseColumns = $pdo->query('SHOW COLUMNS FROM purchases')->fetchAll(PDO::FETCH_COLUMN);
 if (!in_array('purchase_order_id', $purchaseColumns, true)) {
     $pdo->exec('ALTER TABLE purchases ADD COLUMN purchase_order_id INT NULL AFTER id');
@@ -71,9 +82,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_payment'])) {
                 ");
                 $status = $total_debt > 0 ? 'active' : 'settled';
                 $stmt->execute([$sale['customer_id'], $total_debt, $status]);
+
+                $stmt = $pdo->prepare("
+                    INSERT INTO payments
+                        (sale_id, customer_id, amount, payment_method, payment_date, description, validation_status)
+                    VALUES (?, ?, ?, ?, NOW(), 'Debt payment pending cashier validation', 'pending')
+                ");
+                $stmt->execute([$sale_id, $sale['customer_id'], $amount, $payment_method]);
                 
                 $pdo->commit();
-                $message = 'Payment recorded successfully!';
+                $message = 'Payment recorded successfully and sent for cashier validation!';
             } else {
                 $error = 'Sale not found.';
             }

@@ -101,7 +101,7 @@ $receipt_html = '<!DOCTYPE html>
         .summary-row { display: flex; justify-content: space-between; font-weight: bold; font-size: 14px; margin-bottom: 8px; }
         .total-row { font-size: 16px; color: #28a745; border-top: 1px solid #ddd; padding-top: 10px; margin-top: 10px; }
         .footer { text-align: center; margin-top: 30px; font-size: 12px; color: #666; border-top: 1px solid #ddd; padding-top: 15px; }
-        @media print { body { background: white; padding: 0; } .receipt { box-shadow: none; border: 1px solid #ddd; } }
+        @media print { body { background: white; padding: 0; } .receipt { box-shadow: none; border: 1px solid #ddd; } .receipt-preview-actions { display: none !important; } }
     </style>
 </head>
 <body>
@@ -164,10 +164,11 @@ $receipt_html = '<!DOCTYPE html>
         </div>
     </div>
 
-    <script>
-        window.onload = function() { window.print(); }
-        window.onafterprint = function() { }
-    </script>
+    <?php if ($is_preview): ?>
+    <div class="receipt-preview-actions" style="position:fixed;top:12px;right:12px;z-index:1000;">
+        <button type="button" onclick="window.print()" style="padding:8px 14px;border:0;border-radius:4px;background:#17a2b8;color:#fff;cursor:pointer;">Print Receipt</button>
+    </div>
+    <?php endif; ?>
 </body>
 </html>';
 

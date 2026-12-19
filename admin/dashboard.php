@@ -47,6 +47,25 @@ if ($hasExpensesTable) {
 }
 $yearlyExpenses = $yearlyPurchaseCosts + $yearlyWorkerPayments + $yearlyOtherExpenses;
 $yearlyNetProfit = $yearlyRevenue - $yearlyExpenses;
+$weekStartDate = date('Y-m-d', strtotime('monday this week'));
+$weekEndDate = date('Y-m-d', strtotime($weekStartDate . ' +7 days'));
+$weeklyRevenueStmt = $pdo->prepare("SELECT COALESCE(SUM(amount_paid), 0) FROM sales WHERE sale_date >= ? AND sale_date < ?");
+$weeklyRevenueStmt->execute([$weekStartDate, $weekEndDate]);
+$weeklyRevenue = (float) $weeklyRevenueStmt->fetchColumn();
+$weeklyPurchaseStmt = $pdo->prepare("SELECT COALESCE(SUM(quantity * purchase_price), 0) FROM purchases WHERE purchase_date >= ? AND purchase_date < ?");
+$weeklyPurchaseStmt->execute([$weekStartDate, $weekEndDate]);
+$weeklyPurchaseCosts = (float) $weeklyPurchaseStmt->fetchColumn();
+$weeklyPaymentsStmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE payment_date >= ? AND payment_date < ? AND (description IS NULL OR description NOT LIKE 'Payment approved%')");
+$weeklyPaymentsStmt->execute([$weekStartDate, $weekEndDate]);
+$weeklyWorkerPayments = (float) $weeklyPaymentsStmt->fetchColumn();
+$weeklyOtherExpenses = 0;
+if ($hasExpensesTable) {
+  $weeklyExpensesStmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE expense_date >= ? AND expense_date < ?");
+  $weeklyExpensesStmt->execute([$weekStartDate, $weekEndDate]);
+  $weeklyOtherExpenses = (float) $weeklyExpensesStmt->fetchColumn();
+}
+$weeklyExpenses = $weeklyPurchaseCosts + $weeklyWorkerPayments + $weeklyOtherExpenses;
+$weeklyNetProfit = $weeklyRevenue - $weeklyExpenses;
 $monthlyRevenue = array();
 for ($i=5;$i>=0;$i--) {
   $month = date("Y-m", strtotime("-$i months")); $label = date("M Y", strtotime("-$i months"));
@@ -81,6 +100,13 @@ $finishedProductsReady=$pdo->query("SELECT p.name,p.stock_quantity,p.price,MAX(p
 <?php include "../includes/header.php"; ?>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <h2><?php echo htmlspecialchars($company['company_name'] ?: 'Admin'); ?> Dashboard</h2>
+<h3>Weekly Summary</h3>
+<p><small><?php echo date('M j, Y', strtotime($weekStartDate)); ?> - <?php echo date('M j, Y', strtotime($weekEndDate . ' -1 day')); ?></small></p>
+<div class="dashboard">
+  <div class="card" style="border-left:4px solid #28a745;"><h3>Income Received (This Week)</h3><p style="font-size:1.5em;font-weight:bold;color:#28a745;"><?php echo number_format($weeklyRevenue, 2); ?> XAF</p><small>Sales payments received</small></div>
+  <div class="card" style="border-left:4px solid #dc3545;"><h3>Expenses (This Week)</h3><p style="font-size:1.5em;font-weight:bold;color:#dc3545;"><?php echo number_format($weeklyExpenses, 2); ?> XAF</p><small>Purchases: <?php echo number_format($weeklyPurchaseCosts, 2); ?> | Payments: <?php echo number_format($weeklyWorkerPayments, 2); ?> | Other: <?php echo number_format($weeklyOtherExpenses, 2); ?> XAF</small></div>
+  <div class="card" style="border-left:4px solid <?php echo $weeklyNetProfit >= 0 ? "#007bff" : "#dc3545"; ?>;"><h3>Net Profit (This Week)</h3><p style="font-size:1.5em;font-weight:bold;color:<?php echo $weeklyNetProfit >= 0 ? "#007bff" : "#dc3545"; ?>;"><?php echo number_format($weeklyNetProfit, 2); ?> XAF</p><small>Income received less this week's expenses</small></div>
+</div>
 <h3>Monthly Summary</h3>
 <div class="dashboard">
   <div class="card" style="border-left:4px solid #28a745;"><h3>Income Received (This Month)</h3><p style="font-size:1.5em;font-weight:bold;color:#28a745;"><?php echo number_format((float)$totalRevenue,2); ?> XAF</p><small>Sales payments received</small></div>
@@ -113,6 +139,8 @@ $finishedProductsReady=$pdo->query("SELECT p.name,p.stock_quantity,p.price,MAX(p
   <div class="card"><h3>Reports</h3><p>Financial Reports</p><a href="reports.php" class="btn btn-primary">View Reports</a></div>
   <div class="card"><h3>Users</h3><p>Account Management</p><a href="users.php" class="btn btn-primary">Manage Users</a></div>
   <div class="card"><h3>Other Expenses</h3><p>Manage miscellaneous expenses</p><a href="expenses.php" class="btn btn-primary">Manage Expenses</a></div>
+  <div class="card"><h3>Branches</h3><p>Manage branch offices and staff</p><a href="branches.php" class="btn btn-primary">Manage Branches</a> <a href="../branch/portal.php" class="btn btn-secondary">Open Branch Portal</a></div>
+  <div class="card"><h3>Application</h3><p>Upload Windows and Android installers</p><a href="application_upload.php" class="btn btn-primary">Upload Application</a></div>
 </div>
 <div class="dashboard">
   <div class="card"><h3>Recent Orders</h3><div class="table-responsive"><table class="table"><thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>

@@ -74,6 +74,7 @@ $html = '<!DOCTYPE html>
         .footer { margin-top: 24px; text-align: center; color: #666; font-size: 10px; }
         @media print {
             body { margin: 0; }
+            .receipt-preview-actions { display: none !important; }
             .payslip { border: 0; padding: 0; }
             .details th, .details tbody tr, .total td, .meta {
                 -webkit-print-color-adjust: exact;
@@ -137,7 +138,7 @@ $html = '<!DOCTYPE html>
         </table>
         <div class="footer">This is a computer-generated payslip.</div>
     </main>
-' . ($printMode ? '<script>window.addEventListener("load", function () { window.print(); });</script>' : '') . '
+' . ($printMode ? '<div class="receipt-preview-actions" style="position:fixed;top:12px;right:12px;z-index:1000;"><button type="button" onclick="window.print()" style="padding:8px 14px;border:0;border-radius:4px;background:#17a2b8;color:#fff;cursor:pointer;">Print Payslip</button></div>' : '') . '
 </body>
 </html>';
 

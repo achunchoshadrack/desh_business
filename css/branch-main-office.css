@@ -1,0 +1,261 @@
+/* Branch pages use the main-office application shell and table styling. */
+.main-content table:not(.table) {
+    width: 100%;
+    border-collapse: collapse;
+    background: #fff;
+}
+
+.main-content table:not(.table) th,
+.main-content table:not(.table) td {
+    padding: 12px;
+    border-bottom: 1px solid #dee2e6;
+    text-align: left;
+}
+
+.main-content table:not(.table) th {
+    background: #f8f9fa;
+    font-weight: 600;
+}
+
+.main-content .card {
+    max-width: 100%;
+}
+
+.main-content form .form-group {
+    min-width: 0;
+}
+
+.main-content .table-responsive,
+.main-content [style*="overflow-x:auto"] {
+    max-width: 100%;
+}
+
+@media (max-width: 768px) {
+    .main-content {
+        padding: 10px;
+    }
+
+    .main-content .card {
+        padding: 12px;
+    }
+
+    .main-content .dashboard {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.main-content form {
+    min-width: 0;
+}
+
+.main-content form button,
+.main-content td .btn,
+.main-content td form,
+.main-content td form button,
+.main-content td form input,
+.main-content td form select {
+    max-width: 100%;
+}
+
+.main-content td .btn {
+    margin: 3px 2px;
+    white-space: normal;
+    text-align: center;
+}
+
+.main-content .sale-row-action,
+.main-content .sale-products-heading,
+.main-content .sale-grand-total {
+    min-width: 0;
+}
+
+@media (max-width: 768px) {
+    .main-content form button,
+    .main-content td .btn {
+        width: 100%;
+    }
+
+    .main-content td form {
+        display: grid;
+        gap: 8px;
+    }
+
+    .main-content .sale-customer-grid,
+    .main-content .sale-products-container,
+    .main-content .sale-product-row {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    .main-content .purchase-row {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
+.branch-cashier-payment-form {
+    display: grid;
+    gap: 8px;
+    min-width: 210px;
+}
+
+.branch-cashier-payment-form label {
+    display: grid;
+    gap: 4px;
+    font-weight: 600;
+}
+
+.branch-cashier-payment-form input,
+.branch-cashier-payment-form select,
+.branch-cashier-payment-form button {
+    width: 100%;
+    max-width: 100%;
+}
+
+.branch-cashier-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow: visible;
+}
+
+@media (max-width: 768px) {
+    .branch-cashier-card {
+        overflow: visible;
+        padding: 10px;
+    }
+
+    .branch-cashier-table-wrap {
+        overflow: visible;
+    }
+
+    .branch-cashier-table {
+        display: block;
+        width: 100% !important;
+    }
+
+    .branch-cashier-table thead {
+        display: none;
+    }
+
+    .branch-cashier-table tbody,
+    .branch-cashier-table tr,
+    .branch-cashier-table td {
+        display: block;
+        width: 100%;
+    }
+
+    .branch-cashier-table tr {
+        margin-bottom: 14px;
+        border: 1px solid #dee2e6;
+        border-radius: 6px;
+        background: #fff;
+        overflow: hidden;
+    }
+
+    .branch-cashier-table td {
+        display: grid;
+        grid-template-columns: minmax(95px, 40%) minmax(0, 60%);
+        gap: 8px;
+        align-items: center;
+        min-height: 38px;
+        padding: 8px;
+        border-bottom: 1px solid #eceef2;
+        text-align: right;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .branch-cashier-table td:last-child {
+        border-bottom: 0;
+    }
+
+    .branch-cashier-table td::before {
+        color: #555;
+        font-weight: 700;
+        text-align: left;
+    }
+
+    .branch-cashier-table td:nth-child(1)::before { content: "Sale"; }
+    .branch-cashier-table td:nth-child(2)::before { content: "Date"; }
+    .branch-cashier-table td:nth-child(3)::before { content: "Product"; }
+    .branch-cashier-table td:nth-child(4)::before { content: "Total"; }
+    .branch-cashier-table td:nth-child(5)::before { content: "Paid"; }
+    .branch-cashier-table td:nth-child(6)::before { content: "Balance"; }
+    .branch-cashier-table td:nth-child(7)::before { content: "Collect payment"; }
+
+    .branch-cashier-table td:last-child {
+        grid-template-columns: 1fr;
+        text-align: left;
+    }
+
+    .branch-cashier-table td:last-child::before {
+        margin-bottom: 4px;
+    }
+
+    .branch-cashier-payment-form {
+        min-width: 0;
+        width: 100%;
+        grid-template-columns: minmax(70px, 1fr) minmax(105px, 1fr) auto;
+        align-items: end;
+    }
+
+    .branch-cashier-payment-form label {
+        min-width: 0;
+    }
+
+    .branch-cashier-payment-form button {
+        width: 82px !important;
+        min-width: 82px;
+        height: 38px;
+        padding: 6px 4px;
+        white-space: nowrap;
+        writing-mode: horizontal-tb;
+        word-break: normal;
+        overflow-wrap: normal;
+        line-height: 24px;
+    }
+
+    .branch-cashier-table td:last-child::before {
+        grid-column: 1 / -1;
+        margin-bottom: 4px;
+    }
+}
+
+@media (max-width: 480px) {
+    .main-content .branch-cashier-table td form.branch-cashier-payment-form {
+        grid-template-columns: minmax(55px, 0.7fr) minmax(80px, 1fr) 72px !important;
+        gap: 5px;
+    }
+
+    .main-content .branch-cashier-table td form.branch-cashier-payment-form button {
+        display: inline-flex !important;
+        width: 72px !important;
+        min-width: 72px !important;
+        max-width: 72px !important;
+        height: 38px !important;
+        align-items: center !important;
+        justify-content: center !important;
+        flex: 0 0 72px !important;
+        padding: 6px 3px !important;
+        white-space: nowrap !important;
+        writing-mode: horizontal-tb !important;
+        text-orientation: mixed !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+        line-height: 24px !important;
+        font-size: 12px !important;
+    }
+}
+
+@media (max-width: 768px) {
+    .main-content .branch-cashier-table td form.branch-cashier-payment-form button {
+        width: 72px !important;
+        min-width: 72px;
+        height: 38px;
+        padding: 6px 3px !important;
+        white-space: nowrap !important;
+        writing-mode: horizontal-tb !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+        line-height: 24px !important;
+        text-align: center;
+    }
+}

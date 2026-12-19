@@ -11,10 +11,24 @@ try {
     $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8", $username, $password);
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 
-    $sql = "ALTER TABLE users MODIFY COLUMN role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'worker', 'customer') NOT NULL";
+    $sql = "ALTER TABLE users MODIFY COLUMN role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'customer') NOT NULL";
     $pdo->exec($sql);
 
-    echo "Database updated successfully! BOSS (CEO) and Secretary roles are now available.<br>";
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS action_audit (
+            id INT PRIMARY KEY AUTO_INCREMENT,
+            user_id INT NULL,
+            action VARCHAR(100) NOT NULL,
+            entity_type VARCHAR(50) NOT NULL,
+            entity_id INT NULL,
+            details TEXT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_action_audit_created_at (created_at),
+            INDEX idx_action_audit_user_id (user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    echo "Database updated successfully! BOSS (CEO), Secretary roles, and action audit logging are now available.<br>";
     echo "You can create these accounts from the admin panel.";
 
 } catch(PDOException $e) {

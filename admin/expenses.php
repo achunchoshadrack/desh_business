@@ -2,6 +2,7 @@
 require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
+require_once '../includes/action_audit.php';
 
 $pageTitle = 'Expense Management';
 
@@ -18,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_expense'])) {
     if ($description && $amount > 0 && $category && $expense_date) {
         $stmt = $pdo->prepare("INSERT INTO expenses (description, amount, category, expense_date, created_by) VALUES (?, ?, ?, ?, ?)");
         if ($stmt->execute([$description, $amount, $category, $expense_date, $_SESSION['user_id']])) {
+            recordAction($pdo, 'Added expense', 'expense', (int) $pdo->lastInsertId(), $description);
             $message = 'Expense added successfully!';
         } else {
             $error = 'Failed to add expense.';

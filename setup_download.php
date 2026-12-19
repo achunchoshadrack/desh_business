@@ -1,4 +1,8 @@
 <?php
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
+
 $downloads = [
     'windows' => [
         'path' => __DIR__ . '/release/Gods-Firm-Ltd-Setup-1.0.0.exe',
@@ -49,10 +53,17 @@ $androidAvailable = is_file($downloads['android']['path']) && is_readable($downl
             <ul class="nav-links">
                 <li><a href="index.php">Home</a></li>
                 <li><a href="login.php">Login</a></li>
+                <?php if (in_array($_SESSION['role'] ?? '', ['admin', 'boss_ceo'], true)): ?>
+                    <li><a href="admin/application_upload.php">Application Upload</a></li>
+                <?php endif; ?>
             </ul>
         </div>
     </nav>
 
+    <div class="buildmart-utility-bar">
+        <div>Delivery &amp; Building Services</div>
+        <div class="buildmart-utility-links"><span>Secure Service</span><span>Support</span></div>
+    </div>
     <main class="container">
         <h2>Download the App</h2>
         <p>Choose the installer for your device.</p>

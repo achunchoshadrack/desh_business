@@ -9,6 +9,8 @@ require_once __DIR__ . '/license.php';
 
 // Ensure status column exists
 try { $pdo->exec("ALTER TABLE users ADD COLUMN status VARCHAR(10) DEFAULT 'active'"); } catch (Exception $e) {}
+try { $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'customer') NOT NULL"); } catch (Exception $e) {}
+try { $pdo->exec("ALTER TABLE sales MODIFY COLUMN delivery_status ENUM('loading', 'on_road', 'delivered', 'pending', 'cancelled') NOT NULL DEFAULT 'loading'"); } catch (Exception $e) {}
 replayPostResult($pdo);
 
 // Function to check if user is logged in
@@ -25,7 +27,7 @@ function isAccountCreatingAdmin() {
 }
 
 function isValidUserRole($role) {
-    return in_array($role, ['admin', 'boss_ceo', 'secretary', 'production_manager', 'worker', 'customer'], true);
+    return in_array($role, ['admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'customer'], true);
 }
 
 // Function to check user role

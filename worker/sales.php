@@ -4,8 +4,23 @@ requireRole(['worker', 'admin']);
 require_once '../includes/db_connect.php';
 require_once '../includes/customer_account_helper.php';
 require_once '../includes/sale_deletion_requests.php';
+require_once '../includes/action_audit.php';
 ensureCustomerEmailIsOptional($pdo);
 ensureSaleDeletionRequestsTable($pdo);
+$salesDebtsColumn = $pdo->query("SHOW COLUMNS FROM sales LIKE 'debts'")->fetch();
+if (!$salesDebtsColumn) {
+    $pdo->exec('ALTER TABLE sales ADD COLUMN debts DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER amount_paid');
+}
+$paymentColumns = $pdo->query('SHOW COLUMNS FROM payments')->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('validation_status', $paymentColumns, true)) {
+    $pdo->exec("ALTER TABLE payments ADD COLUMN validation_status ENUM('pending','received') NOT NULL DEFAULT 'received'");
+}
+if (!in_array('received_by', $paymentColumns, true)) {
+    $pdo->exec('ALTER TABLE payments ADD COLUMN received_by INT NULL');
+}
+if (!in_array('received_at', $paymentColumns, true)) {
+    $pdo->exec('ALTER TABLE payments ADD COLUMN received_at DATETIME NULL');
+}
 
 $pageTitle = 'Record Sales';
 
@@ -33,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
     $prices = $_POST['prices'] ?? [];
     $qty_received = $_POST['qty_received'] ?? [];
     $amountsPaid = $_POST['amount_paid'] ?? [];
+    $debts = $_POST['debts'] ?? [];
 
     if (empty($products) || empty($customer_name)) {
         $error = 'Please enter customer name and add at least one product.';
@@ -49,6 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
             if ($qr < 0) $qr = 0;
             if ($qr > $quantity) $qr = $quantity;
             $amountPaidInput = $amountsPaid[$i] ?? '0';
+            $debtInput = $debts[$i] ?? '0';
 
             if ($product_id > 0 && $quantity > 0 && $price > 0) {
                 // Get product info
@@ -57,22 +74,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                 $product = $product->fetch();
 
                 if ($product && $quantity <= $product['stock_quantity']) {
-                    if (!is_numeric($amountPaidInput) || (float) $amountPaidInput < 0 || (float) $amountPaidInput > $quantity * $price) {
-                        $error = 'Amount paid must be between 0 and the row total.';
+                    $lineTotal = $quantity * $price;
+                    $debt = is_numeric($debtInput) ? (float) $debtInput : -1;
+                    if ($debt < 0) {
+                        $error = 'Debts must be zero or a positive amount.';
+                        break;
+                    }
+                    if (!is_numeric($amountPaidInput) || (float) $amountPaidInput < 0 || (float) $amountPaidInput > $lineTotal + $debt) {
+                        $error = 'Amount paid must be between 0 and Debts plus the row total.';
                         break;
                     }
 
                     $amountPaid = (float) $amountPaidInput;
-                    $lineTotal = $quantity * $price;
                     $qtyNotReceivedLine = $quantity - $qr;
                     if ($qtyNotReceivedLine < 0) $qtyNotReceivedLine = 0;
-                    $amountOwedLine = $lineTotal - $amountPaid;
+                    $amountOwedLine = $debt + $lineTotal - $amountPaid;
                     if ($amountOwedLine < 0) $amountOwedLine = 0;
                     $validProducts[] = [
                         'id' => $product_id,
                         'quantity' => $quantity,
                         'price' => $price,
                         'amount_paid' => $amountPaid,
+                        'debts' => $debt,
                         'qty_received' => $qr,
                         'qty_not_received' => $qtyNotReceivedLine,
                         'amount_owed' => $amountOwedLine,
@@ -107,20 +130,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                 $saleOrderId = null;
                 foreach ($validProducts as $item) {
                     $rowTotal = $item['quantity'] * $item['price'];
-                    $paymentStatus = ($item['amount_paid'] ?? 0) >= $rowTotal - 0.01 ? 'paid' : (($item['amount_paid'] ?? 0) > 0 ? 'partial' : 'pending');
+                    $paymentStatus = $amountOwed <= 0.009 ? 'paid' : (($item['amount_paid'] ?? 0) > 0 ? 'partial' : 'pending');
                     $deliveryStatus = (($item['qty_received'] ?? 0) >= $item['quantity']) ? 'delivered' : 'pending';
                     $qtyNotReceived = $item['qty_not_received'] ?? ($item['quantity'] - ($item['qty_received'] ?? 0));
                     if ($qtyNotReceived < 0) $qtyNotReceived = 0;
                     $amountOwed = $item['amount_owed'] ?? ($rowTotal - ($item['amount_paid'] ?? 0));
                     if ($amountOwed < 0) $amountOwed = 0;
-                    $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, qty_received, qty_not_received, amount_paid, amount_owed, payment_status, delivery_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                    $stmt->execute([$customer_id, $item['id'], $item['quantity'], $item['price'], $sale_date, $item['qty_received'] ?? 0, $qtyNotReceived, $item['amount_paid'] ?? 0, $amountOwed, $paymentStatus, $deliveryStatus]);
+                    $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, qty_received, qty_not_received, amount_paid, debts, amount_owed, payment_status, delivery_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                    $stmt->execute([$customer_id, $item['id'], $item['quantity'], $item['price'], $sale_date, $item['qty_received'] ?? 0, $qtyNotReceived, $item['amount_paid'] ?? 0, $item['debts'] ?? 0, $amountOwed, $paymentStatus, $deliveryStatus]);
                     $saleId = (int) $pdo->lastInsertId();
                     if ($saleOrderId === null) {
                         $saleOrderId = $saleId;
                     }
                     $stmt = $pdo->prepare('UPDATE sales SET sale_order_id = ? WHERE id = ?');
                     $stmt->execute([$saleOrderId, $saleId]);
+                    $amountPaid = (float) ($item['amount_paid'] ?? 0);
+                    if ($amountPaid > 0) {
+                        $paymentStmt = $pdo->prepare("
+                            INSERT INTO payments
+                                (sale_id, customer_id, amount, payment_method, payment_date, description, validation_status)
+                            VALUES (?, ?, ?, 'cash', NOW(), 'Sale payment pending cashier validation', 'pending')
+                        ");
+                        $paymentStmt->execute([$saleId, $customer_id, $amountPaid]);
+                    }
 
                     // Update product stock
                     $stmt = $pdo->prepare("UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?");
@@ -128,6 +160,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                 }
 
                 $pdo->commit();
+                recordAction($pdo, 'Recorded sale', 'sale_order', $saleOrderId ? (int) $saleOrderId : null, 'Customer: ' . $customer_name . ', total: ' . number_format($totalAmount, 2) . ' XAF');
                 $message = 'Sale recorded successfully! Total: ' . number_format($totalAmount, 2) . ' XAF';
 
                 // Send notification to admin
@@ -159,10 +192,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale_order']))
     $prices = $_POST['prices'] ?? [];
     $receivedQuantities = $_POST['qty_received'] ?? [];
     $payments = $_POST['amount_paid'] ?? [];
+    $debts = $_POST['debts'] ?? [];
 
     if (!$orderId || empty($saleIds) || count($saleIds) !== count($quantities) ||
         count($saleIds) !== count($prices) || count($saleIds) !== count($receivedQuantities) ||
-        count($saleIds) !== count($payments)) {
+        count($saleIds) !== count($payments) || count($saleIds) !== count($debts)) {
         $error = 'Invalid sale order update.';
     } else {
         $pdo->beginTransaction();
@@ -184,9 +218,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale_order']))
                 $price = filter_var($prices[$index] ?? null, FILTER_VALIDATE_FLOAT);
                 $qtyReceived = filter_var($receivedQuantities[$index] ?? null, FILTER_VALIDATE_INT);
                 $amountPaid = filter_var($payments[$index] ?? null, FILTER_VALIDATE_FLOAT);
+                $debtsAmount = filter_var($debts[$index] ?? null, FILTER_VALIDATE_FLOAT);
                 if ($quantity === false || $quantity < 1 || $price === false || $price <= 0 ||
                     $qtyReceived === false || $qtyReceived < 0 || $qtyReceived > $quantity ||
-                    $amountPaid === false || $amountPaid < 0 || $amountPaid > $quantity * $price) {
+                    $amountPaid === false || $amountPaid < 0 || $debtsAmount === false || $debtsAmount < 0 ||
+                    $amountPaid > ($quantity * $price + $debtsAmount)) {
                     throw new Exception('Enter valid quantity, price, received quantity, and payment for every product.');
                 }
 
@@ -199,12 +235,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale_order']))
                 }
 
                 $total = $quantity * $price;
-                $amountOwed = $total - $amountPaid;
+                $amountOwed = max(0, $debtsAmount + $total - $amountPaid);
                 $qtyNotReceived = $quantity - $qtyReceived;
                 $paymentStatus = $amountOwed <= 0.009 ? 'paid' : ($amountPaid > 0 ? 'partial' : 'pending');
                 $deliveryStatus = $qtyNotReceived === 0 ? 'delivered' : 'pending';
-                $stmt = $pdo->prepare('UPDATE sales SET quantity = ?, sale_price = ?, qty_received = ?, qty_not_received = ?, amount_paid = ?, amount_owed = ?, payment_status = ?, delivery_status = ? WHERE id = ?');
-                $stmt->execute([$quantity, $price, $qtyReceived, $qtyNotReceived, $amountPaid, $amountOwed, $paymentStatus, $deliveryStatus, $sale['id']]);
+                $stmt = $pdo->prepare('UPDATE sales SET quantity = ?, sale_price = ?, qty_received = ?, qty_not_received = ?, amount_paid = ?, debts = ?, amount_owed = ?, payment_status = ?, delivery_status = ? WHERE id = ?');
+                $stmt->execute([$quantity, $price, $qtyReceived, $qtyNotReceived, $amountPaid, $debtsAmount, $amountOwed, $paymentStatus, $deliveryStatus, $sale['id']]);
                 $stmt = $pdo->prepare('UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?');
                 $stmt->execute([$quantityDifference, $sale['product_id']]);
             }
@@ -227,9 +263,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale'])) {
     $qtyReceived = filter_var($_POST['qty_received'] ?? null, FILTER_VALIDATE_INT);
     $price = filter_var($_POST['price'] ?? null, FILTER_VALIDATE_FLOAT);
     $amountPaid = filter_var($_POST['amount_paid'] ?? null, FILTER_VALIDATE_FLOAT);
+    $debtsAmount = filter_var($_POST['debts'] ?? 0, FILTER_VALIDATE_FLOAT);
 
     if (!$saleId || !$quantity || $quantity < 1 || $qtyReceived === false || $qtyReceived < 0 ||
-        $price === false || $price <= 0 || $amountPaid === false || $amountPaid < 0) {
+        $price === false || $price <= 0 || $amountPaid === false || $amountPaid < 0 ||
+        $debtsAmount === false || $debtsAmount < 0) {
         $error = 'Enter valid sale quantity, price, received quantity, and amount paid.';
     } else {
         $pdo->beginTransaction();
@@ -246,8 +284,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale'])) {
             }
 
             $newTotal = $quantity * $price;
-            if ($amountPaid > $newTotal) {
-                throw new Exception('Amount paid cannot exceed the sale total.');
+            if ($amountPaid > $newTotal + $debtsAmount) {
+                throw new Exception('Amount paid cannot exceed Debts plus the sale total.');
             }
 
             $stmt = $pdo->prepare("SELECT stock_quantity FROM products WHERE id = ? FOR UPDATE");
@@ -262,7 +300,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale'])) {
                 throw new Exception('Insufficient stock for the requested quantity.');
             }
 
-            $amountOwed = $newTotal - $amountPaid;
+            $amountOwed = max(0, $debtsAmount + $newTotal - $amountPaid);
             $qtyNotReceived = $quantity - $qtyReceived;
             $paymentStatus = $amountOwed <= 0.009 ? 'paid' : ($amountPaid > 0 ? 'partial' : 'pending');
             $deliveryStatus = $qtyNotReceived === 0 ? 'delivered' : 'pending';
@@ -270,7 +308,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale'])) {
             $stmt = $pdo->prepare("
                 UPDATE sales
                 SET quantity = ?, sale_price = ?, qty_received = ?, qty_not_received = ?,
-                    amount_paid = ?, amount_owed = ?, payment_status = ?, delivery_status = ?
+                    amount_paid = ?, debts = ?, amount_owed = ?, payment_status = ?, delivery_status = ?
                 WHERE id = ?
             ");
             $stmt->execute([
@@ -279,6 +317,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale'])) {
                 $qtyReceived,
                 $qtyNotReceived,
                 $amountPaid,
+                $debtsAmount,
                 $amountOwed,
                 $paymentStatus,
                 $deliveryStatus,
@@ -376,7 +415,8 @@ foreach ($recentSales as $sale) {
     $orderKey = (int) $sale['sale_order_key'];
     $saleTotal = (float) $sale['quantity'] * (float) $sale['sale_price'];
     $amountPaid = (float) ($sale['amount_paid'] ?? 0);
-    $saleOwed = max(0, $saleTotal - $amountPaid);
+    $debts = (float) ($sale['debts'] ?? 0);
+    $saleOwed = max(0, $debts + $saleTotal - $amountPaid);
     $qtyReceived = (int) ($sale['qty_received'] ?? 0);
     if ($qtyReceived === 0 && ($sale['delivery_status'] ?? '') === 'delivered') {
         $qtyReceived = (int) $sale['quantity'];
@@ -407,6 +447,7 @@ foreach ($recentSales as $sale) {
         'price' => (float) $sale['sale_price'],
         'total' => $saleTotal,
         'amountPaid' => $amountPaid,
+        'debts' => $debts,
         'amountOwed' => $saleOwed,
         'qtyReceived' => $qtyReceived,
         'qtyNotReceived' => $qtyNotReceived
@@ -490,6 +531,10 @@ unset($saleOrder);
                     <div class="sale-field">
                         <label>Row Total</label>
                         <input type="text" class="row-total" readonly placeholder="0.00 XAF">
+                    </div>
+                    <div class="sale-field">
+                        <label>Debts</label>
+                        <input type="number" name="debts[]" min="0" step="0.01" value="0" oninput="updateAmountOwedRow(this)">
                     </div>
                     <div class="sale-field">
                         <label>Amount Paid</label>
@@ -679,7 +724,8 @@ function createSaleDialog(data, editable) {
                 ['quantities[]', 'Quantity', item.quantity, '1', '1'],
                 ['prices[]', 'Price per Unit (XAF)', item.price, '0.01', '0.01'],
                 ['qty_received[]', 'Qty Received', item.qtyReceived, '0', '1'],
-                ['amount_paid[]', 'Amount Paid (XAF)', item.amountPaid, '0', '0.01']
+                ['amount_paid[]', 'Amount Paid (XAF)', item.amountPaid, '0', '0.01'],
+                ['debts[]', 'Debts (XAF)', item.debts || 0, '0', '0.01']
             ].forEach(([name, labelText, value, min, step]) => {
                 const label = document.createElement('label');
                 label.textContent = labelText;
@@ -765,7 +811,7 @@ function addProductRow() {
 
     inputs.forEach(input => {
         if (input.type === 'number') {
-            input.value = input.name === 'amount_paid[]' ? '0' : '';
+            input.value = (input.name === 'amount_paid[]' || input.name === 'debts[]') ? '0' : '';
         } else if (input.classList.contains('row-total')) {
             input.value = '';
         } else if (input.classList.contains('amount-owed')) {
@@ -800,15 +846,17 @@ function updateAmountOwedRow(element) {
     const qtyInput = row.querySelector('input[name="quantities[]"]');
     const priceInput = row.querySelector('input[name="prices[]"]');
     const paidInput = row.querySelector('input[name="amount_paid[]"]');
+    const debtsInput = row.querySelector('input[name="debts[]"]');
     const owedInput = row.querySelector('.amount-owed');
     const receivedInput = row.querySelector('input[name="qty_received[]"]');
     const notReceivedInput = row.querySelector('input[name="qty_not_received[]"]');
     const qty = parseFloat(qtyInput && qtyInput.value) || 0;
     const price = parseFloat(priceInput && priceInput.value) || 0;
     const paid = parseFloat(paidInput && paidInput.value) || 0;
+    const debts = parseFloat(debtsInput && debtsInput.value) || 0;
     const received = parseFloat(receivedInput && receivedInput.value) || 0;
     const rowTotal = qty * price;
-    let owed = rowTotal - paid;
+    let owed = debts + rowTotal - paid;
     if (owed < 0) owed = 0;
     if (owedInput) {
         owedInput.value = owed.toFixed(2) + ' XAF';
@@ -892,7 +940,7 @@ function clearForm() {
         selects.forEach(select => select.selectedIndex = 0);
         inputs.forEach(input => {
             if (input.type === 'number') {
-                input.value = input.name === 'amount_paid[]' ? '0' : '';
+                input.value = (input.name === 'amount_paid[]' || input.name === 'debts[]') ? '0' : '';
             } else if (input.classList.contains('row-total')) {
                 input.value = '';
             } else if (input.classList.contains('amount-owed')) {

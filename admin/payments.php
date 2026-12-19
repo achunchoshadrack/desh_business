@@ -2,6 +2,7 @@
 require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
+require_once '../includes/action_audit.php';
 
 $salaryPaymentColumns = [
     'payment_month' => 'VARCHAR(10) NULL',
@@ -18,6 +19,15 @@ foreach ($salaryPaymentColumns as $column => $definition) {
     if (!in_array($column, $existingPaymentColumns, true)) {
         $pdo->exec("ALTER TABLE payments ADD COLUMN `$column` $definition");
     }
+}
+if (!in_array('validation_status', $existingPaymentColumns, true)) {
+    $pdo->exec("ALTER TABLE payments ADD COLUMN validation_status ENUM('pending','received') NOT NULL DEFAULT 'received'");
+}
+if (!in_array('received_by', $existingPaymentColumns, true)) {
+    $pdo->exec('ALTER TABLE payments ADD COLUMN received_by INT NULL');
+}
+if (!in_array('received_at', $existingPaymentColumns, true)) {
+    $pdo->exec('ALTER TABLE payments ADD COLUMN received_at DATETIME NULL');
 }
 
 $pageTitle = 'Worker Payments';
@@ -51,8 +61,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_payment'])) {
     $paid_by = $_SESSION['user_id'] ?? null;
 
     if ($worker_id && $amount > 0 && $payment_date) {
-        $stmt = $pdo->prepare("INSERT INTO payments (worker_id, amount, payment_date, description, payment_month, total_working_days, days_worked, debts_advance, paid_by, sanctions_fines, incentives, net_payable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        $stmt = $pdo->prepare("INSERT INTO payments (worker_id, amount, payment_date, description, payment_month, total_working_days, days_worked, debts_advance, paid_by, sanctions_fines, incentives, net_payable, validation_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')");
         if ($stmt->execute([$worker_id, $amount, $payment_date, $description, $payment_month, $total_working_days, $days_worked, $debts_advance, $paid_by, $sanctions_fines, $incentives, $net_payable])) {
+            recordAction($pdo, 'Recorded payment', 'payment', (int) $pdo->lastInsertId(), 'Amount: ' . number_format($amount, 2) . ' XAF');
             $message = 'Payment recorded successfully!';
         } else {
             $error = 'Failed to record payment.';

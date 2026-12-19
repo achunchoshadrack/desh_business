@@ -6,7 +6,7 @@ try {
     $columns_to_add = [
         'payment_status' => "ENUM('pending', 'partial', 'paid', 'overdue') DEFAULT 'pending'",
         'amount_paid' => "DECIMAL(10,2) DEFAULT 0.00",
-        'delivery_status' => "ENUM('pending', 'delivered', 'cancelled') DEFAULT 'pending'",
+        'delivery_status' => "ENUM('loading', 'on_road', 'delivered', 'pending', 'cancelled') DEFAULT 'loading'",
         'due_date' => "DATE",
         'notes' => "TEXT"
     ];

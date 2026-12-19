@@ -2,6 +2,7 @@
 require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
+require_once '../includes/action_audit.php';
 
 $pageTitle = 'Purchase Management';
 
@@ -222,6 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     $pdo->commit();
+                    recordAction($pdo, 'Recorded purchase', 'purchase_order', $purchaseOrderId ? (int) $purchaseOrderId : null, 'Total: ' . number_format($totalAmount, 2) . ' XAF');
                     $message = 'Purchase recorded successfully! Total: ' . number_format($totalAmount, 2) . ' XAF';
                 } catch (Exception $e) {
                     $pdo->rollBack();
@@ -526,7 +528,7 @@ foreach ($purchases as $purchase) {
                             onclick="return confirm('Mark this purchase fully paid and receive all remaining quantities?')"
                         >Complete Purchase</button>
                     </form>
-                    <a href="../generate_purchase_receipt.php?purchase_id=<?php echo $purchase['id']; ?>&preview=1" target="_blank" class="btn" style="font-size: 12px; padding: 4px 8px; margin-right: 5px; background-color: #17a2b8; color: white; text-decoration: none; display: inline-block;">Preview</a>
+                    <a href="../generate_purchase_receipt.php?purchase_id=<?php echo $purchase['id']; ?>&preview=1" target="_blank" class="btn print-purchase-receipt" style="font-size: 12px; padding: 4px 8px; margin-right: 5px; background-color: #17a2b8; color: white; text-decoration: none; display: inline-block;">Print</a>
                     <a href="../generate_purchase_receipt.php?purchase_id=<?php echo $purchase['id']; ?>" target="_blank" class="btn" style="font-size: 12px; padding: 4px 8px; background-color: #28a745; color: white; text-decoration: none; display: inline-block;">Download PDF</a>
                 </td>
             </tr>

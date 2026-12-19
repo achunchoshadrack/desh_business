@@ -96,6 +96,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="stylesheet" href="css/style.css?v=<?php echo filemtime(__DIR__ . '/css/style.css'); ?>">
 </head>
 <body>
+    <div class="buildmart-utility-bar">
+        <div>Delivery &amp; Building Services</div>
+        <div class="buildmart-utility-links"><span>Secure Service</span><span>Support</span></div>
+    </div>
     <div class="container">
         <div class="register-form">
             <img src="<?php echo htmlspecialchars($companyLogoPath); ?>" alt="Company logo" style="display: block; width: auto; height: 64px; max-width: 180px; margin: 0 auto 16px;">

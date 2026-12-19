@@ -4,7 +4,12 @@ requireRole('worker');
 require_once '../includes/db_connect.php';
 require_once '../includes/company_helper.php';
 require_once '../includes/customer_account_helper.php';
+require_once '../includes/action_audit.php';
 ensureCustomerEmailIsOptional($pdo);
+$salesDebtsColumn = $pdo->query("SHOW COLUMNS FROM sales LIKE 'debts'")->fetch();
+if (!$salesDebtsColumn) {
+    $pdo->exec('ALTER TABLE sales ADD COLUMN debts DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER amount_paid');
+}
 $company = getCompanyInfo($pdo);
 
 $pageTitle = ($company['company_name'] ?: 'Worker') . ' Dashboard';
@@ -306,6 +311,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
     $prices = $_POST['prices'] ?? [];
     $qty_received = $_POST['qty_received'] ?? [];
     $amount_paid = $_POST['amount_paid'] ?? [];
+    $debts = $_POST['debts'] ?? [];
 
     if (empty($products) || empty($customer_name)) {
         $error = 'Please enter customer name and add at least one product.';
@@ -323,6 +329,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
             if ($qr > $quantity) $qr = $quantity;
             $ap = isset($amount_paid[$i]) && $amount_paid[$i] !== '' ? floatval($amount_paid[$i]) : 0;
             if ($ap < 0) $ap = 0;
+            $debt = isset($debts[$i]) && $debts[$i] !== '' ? floatval($debts[$i]) : 0;
+            if ($debt < 0) $debt = 0;
 
             if ($product_id > 0 && $quantity > 0 && $price > 0) {
                 // Get product info
@@ -331,14 +339,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                 $product = $product->fetch();
 
                 if ($product && $quantity <= $product['stock_quantity']) {
-                    if ($ap > ($quantity * $price) + 0.01) {
-                        $error = 'Amount paid must be between 0 and the row total.';
+                    $lineTotal = $quantity * $price;
+                    if ($ap > $lineTotal + $debt + 0.01) {
+                        $error = 'Amount paid must be between 0 and Debts plus the row total.';
                         break;
                     }
-                    $lineTotal = $quantity * $price;
                     $qnr = $quantity - $qr;
                     if ($qnr < 0) $qnr = 0;
-                    $ao = $lineTotal - $ap;
+                    $ao = $debt + $lineTotal - $ap;
                     if ($ao < 0) $ao = 0;
                     $validProducts[] = [
                         'id' => $product_id,
@@ -347,6 +355,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                         'qty_received' => $qr,
                         'qty_not_received' => $qnr,
                         'amount_paid' => $ap,
+                        'debts' => $debt,
                         'amount_owed' => $ao,
                         'stock' => $product['stock_quantity']
                     ];
@@ -380,14 +389,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                     $total_amount = $item['quantity'] * $item['price'];
                     
                     // Insert sale with payment tracking fields
-                    $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, qty_received, qty_not_received, amount_paid, amount_owed, payment_status, delivery_status, due_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(?, INTERVAL 30 DAY))");
+                    $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, qty_received, qty_not_received, amount_paid, debts, amount_owed, payment_status, delivery_status, due_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(?, INTERVAL 30 DAY))");
                     $qr = isset($item['qty_received']) ? intval($item['qty_received']) : 0;
                     $qnr = isset($item['qty_not_received']) ? intval($item['qty_not_received']) : max(0, $item['quantity'] - $qr);
                     $ap = isset($item['amount_paid']) ? floatval($item['amount_paid']) : $total_amount;
+                    $debt = isset($item['debts']) ? floatval($item['debts']) : 0;
                     $ao = isset($item['amount_owed']) ? floatval($item['amount_owed']) : max(0, $total_amount - $ap);
                     $ps = $ao <= 0.009 ? 'paid' : ($ap > 0 ? 'partial' : 'pending');
                     $ds = $qnr === 0 ? 'delivered' : 'pending';
-                    $stmt->execute([$customer_id, $item['id'], $item['quantity'], $item['price'], $sale_date, $qr, $qnr, $ap, $ao, $ps, $ds, $sale_date]);
+                    $stmt->execute([$customer_id, $item['id'], $item['quantity'], $item['price'], $sale_date, $qr, $qnr, $ap, $debt, $ao, $ps, $ds, $sale_date]);
                     
                     $sale_id = $pdo->lastInsertId();
                     if ($saleOrderId === null) {
@@ -406,6 +416,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                 }
 
                 $pdo->commit();
+                recordAction($pdo, 'Recorded sale', 'sale_order', $saleOrderId ? (int) $saleOrderId : null, 'Customer: ' . $customer_name . ', total: ' . number_format($totalAmount, 2) . ' XAF');
                 $message = 'Sale recorded successfully! Total: ' . number_format($totalAmount, 2) . ' XAF';
             } catch (Exception $e) {
                 $pdo->rollBack();
@@ -712,6 +723,10 @@ function updateCustomerDebt($pdo, $customer_id) {
                         <input type="text" class="row-total" readonly placeholder="0.00 XAF" style="background-color: #f8f9fa;">
                     </div>
                     <div class="sale-field" style="flex: 1; min-width: 100px;">
+                        <label>Debts</label>
+                        <input type="number" name="debts[]" min="0" step="0.01" value="0" oninput="updateAmountOwedRow(this)">
+                    </div>
+                    <div class="sale-field" style="flex: 1; min-width: 100px;">
                         <label>Amount Paid</label>
                         <input type="number" name="amount_paid[]" min="0" step="0.01" value="0" required oninput="updateAmountOwedRow(this)">
                     </div>
@@ -912,7 +927,7 @@ function addProductRow() {
 
     inputs.forEach(input => {
         if (input.type === 'number') {
-            input.value = input.name === 'amount_paid[]' ? '0' : '';
+            input.value = (input.name === 'amount_paid[]' || input.name === 'debts[]') ? '0' : '';
         } else if (input.classList.contains('row-total')) {
             input.value = '';
         } else if (input.classList.contains('amount-owed')) {
@@ -965,15 +980,17 @@ function updateAmountOwedRow(element) {
     const qtyInput = row.querySelector('input[name="quantities[]"]');
     const priceInput = row.querySelector('input[name="prices[]"]');
     const paidInput = row.querySelector('input[name="amount_paid[]"]');
+    const debtsInput = row.querySelector('input[name="debts[]"]');
     const owedInput = row.querySelector('.amount-owed');
     const receivedInput = row.querySelector('input[name="qty_received[]"]');
     const notReceivedInput = row.querySelector('input[name="qty_not_received[]"]');
     const qty = parseFloat(qtyInput && qtyInput.value) || 0;
     const price = parseFloat(priceInput && priceInput.value) || 0;
     const paid = parseFloat(paidInput && paidInput.value) || 0;
+    const debts = parseFloat(debtsInput && debtsInput.value) || 0;
     const received = parseFloat(receivedInput && receivedInput.value) || 0;
     const rowTotal = qty * price;
-    let owed = rowTotal - paid;
+    let owed = debts + rowTotal - paid;
     if (owed < 0) owed = 0;
     if (owedInput) {
         owedInput.value = owed.toFixed(2) + ' XAF';
@@ -1017,7 +1034,7 @@ function clearForm() {
         selects.forEach(select => select.selectedIndex = 0);
         inputs.forEach(input => {
             if (input.type === 'number') {
-                input.value = input.name === 'amount_paid[]' ? '0' : '';
+                input.value = (input.name === 'amount_paid[]' || input.name === 'debts[]') ? '0' : '';
             } else if (input.classList.contains('row-total')) {
                 input.value = '';
             } else if (input.classList.contains('amount-owed')) {

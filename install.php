@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS users (
     username VARCHAR(50) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     email VARCHAR(100) NULL UNIQUE,
-    role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'worker', 'customer') NOT NULL,
+    role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'customer') NOT NULL,
     full_name VARCHAR(255) NULL,
     id_number VARCHAR(100) NULL,
     date_of_birth DATE NULL,
@@ -137,6 +137,20 @@ CREATE TABLE IF NOT EXISTS users (
     otp_code VARCHAR(6) NULL,
     otp_expiry DATETIME NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL
+                ,
+                <<<'SQL'
+CREATE TABLE IF NOT EXISTS action_audit (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    user_id INT NULL,
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(50) NOT NULL,
+    entity_id INT NULL,
+    details TEXT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_action_audit_created_at (created_at),
+    INDEX idx_action_audit_user_id (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL
                 ,
@@ -259,8 +273,9 @@ CREATE TABLE IF NOT EXISTS sales (
     sale_date DATE NOT NULL,
     payment_status ENUM('pending', 'partial', 'paid', 'overdue') NOT NULL DEFAULT 'pending',
     amount_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    debts DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     amount_owed DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-    delivery_status ENUM('pending', 'delivered', 'cancelled') NOT NULL DEFAULT 'pending',
+    delivery_status ENUM('loading', 'on_road', 'delivered', 'pending', 'cancelled') NOT NULL DEFAULT 'loading',
     due_date DATE NULL,
     qty_received INT NOT NULL DEFAULT 0,
     qty_not_received INT NOT NULL DEFAULT 0,

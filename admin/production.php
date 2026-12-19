@@ -3,6 +3,7 @@ require_once '../includes/auth.php';
 requireRole(['admin', 'production_manager']);
 require_once '../includes/db_connect.php';
 require_once '../includes/inventory_helper.php';
+require_once '../includes/action_audit.php';
 
 $pageTitle = 'Production Management';
 
@@ -63,6 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_production']))
             recordProducedProductInventory($pdo, $product_id, $quantity_produced);
 
             $pdo->commit();
+            recordAction($pdo, 'Recorded production', 'production', (int) $production_id, 'Quantity produced: ' . $quantity_produced);
             $message = 'Production recorded successfully! Materials deducted from inventory and finished product stock updated.';
         } catch (Exception $e) {
             $pdo->rollBack();

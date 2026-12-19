@@ -2,6 +2,7 @@
 require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
+require_once '../includes/action_audit.php';
 
 $pageTitle = 'Asset Management';
 
@@ -26,6 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($name && $asset_type && $acquisition_date && $acquisition_cost > 0) {
             $stmt = $pdo->prepare("INSERT INTO assets (name, description, asset_type, category, acquisition_date, acquisition_cost, current_value, depreciation_method, useful_life_years, location, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             if ($stmt->execute([$name, $description, $asset_type, $category, $acquisition_date, $acquisition_cost, $current_value, $depreciation_method, $useful_life_years, $location, $notes])) {
+                recordAction($pdo, 'Added asset', 'asset', (int) $pdo->lastInsertId(), $name);
                 $message = 'Asset added successfully!';
             } else {
                 $error = 'Failed to add asset.';

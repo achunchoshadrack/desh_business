@@ -1,9 +1,9 @@
 <?php
 require_once '../includes/auth.php';
-requireRole('production_manager');
+requireRole(['production_manager', 'production_sales_delivery_manager']);
 require_once '../includes/db_connect.php';
 
-$pageTitle = 'Production Manager Profile';
+$pageTitle = 'Production Profile';
 
 $user = getCurrentUser();
 

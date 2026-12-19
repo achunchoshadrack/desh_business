@@ -13,12 +13,18 @@ if (isLoggedIn()) {
         exit();
     }
 
-    if (hasRole('admin')) {
+    if (in_array($_SESSION['role'] ?? '', ['admin', 'boss_ceo'], true)) {
+        header('Location: admin/choose_application.php');
+    } elseif (hasRole('admin')) {
         header('Location: admin/dashboard.php');
     } elseif (hasRole('worker')) {
         header('Location: worker/dashboard.php');
     } elseif (hasRole('production_manager')) {
         header('Location: production_manager/dashboard.php');
+    } elseif (hasRole('production_sales_delivery_manager')) {
+        header('Location: production_sales_delivery_manager/dashboard.php');
+    } elseif (hasRole('cashier')) {
+        header('Location: cashier/dashboard.php');
     } else {
         header('Location: customer/dashboard.php');
     }
@@ -80,12 +86,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['verify_otp'])) {
         $_SESSION['login_time'] = time();
         unset($_SESSION['otp_user_id']);
 
-        if (isAdminRole($user['role'])) {
+        if (in_array($user['role'], ['admin', 'boss_ceo'], true)) {
+            header('Location: admin/choose_application.php');
+        } elseif (isAdminRole($user['role'])) {
             header('Location: admin/dashboard.php');
         } elseif ($user['role'] === 'worker') {
             header('Location: worker/dashboard.php');
         } elseif ($user['role'] === 'production_manager') {
             header('Location: production_manager/dashboard.php');
+        } elseif ($user['role'] === 'production_sales_delivery_manager') {
+            header('Location: production_sales_delivery_manager/dashboard.php');
+        } elseif ($user['role'] === 'cashier') {
+            header('Location: cashier/dashboard.php');
         } else {
             header('Location: customer/dashboard.php');
         }
@@ -138,6 +150,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
     <link rel="stylesheet" href="css/style.css?v=<?php echo filemtime(__DIR__ . '/css/style.css'); ?>">
 </head>
 <body>
+    <div class="buildmart-utility-bar">
+        <div>Delivery &amp; Building Services</div>
+        <div class="buildmart-utility-links"><span>Secure Service</span><span>Support</span></div>
+    </div>
     <div class="container">
         <div class="login-form">
             <img src="<?php echo htmlspecialchars($companyLogoPath); ?>" alt="Company logo" style="display: block; width: auto; height: 64px; max-width: 180px; margin: 0 auto 16px;">

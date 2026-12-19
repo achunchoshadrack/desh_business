@@ -256,10 +256,29 @@ ob_start();
         @media print {
             body { padding: 0; }
             .receipt { padding: 0; }
+            .receipt-preview-actions { display: none; }
+        }
+        .receipt-preview-actions {
+            max-width: 190mm;
+            margin: 0 auto 12px;
+            text-align: right;
+        }
+        .receipt-preview-actions button {
+            border: 0;
+            border-radius: 4px;
+            padding: 8px 14px;
+            background: #17a2b8;
+            color: #fff;
+            cursor: pointer;
         }
     </style>
 </head>
 <body>
+<?php if ($is_preview): ?>
+<div class="receipt-preview-actions">
+    <button type="button" onclick="window.print()">Print Receipt</button>
+</div>
+<?php endif; ?>
 <main class="receipt">
     <header class="heading">
         <?php if ($logoSrc !== ''): ?>
@@ -347,9 +366,6 @@ ob_start();
         </tr>
     </table>
 </main>
-<?php if ($is_preview): ?>
-<script>window.onload = function () { window.print(); };</script>
-<?php endif; ?>
 </body>
 </html>
 <?php

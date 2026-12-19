@@ -2,6 +2,7 @@
 require_once '../includes/auth.php';
 requireLogin();
 require_once '../includes/db_connect.php';
+require_once '../includes/action_audit.php';
 
 $pageTitle = 'Available Products';
 
@@ -43,6 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['place_order'])) {
             $stmt->execute([$quantity, $product_id]);
 
             $pdo->commit();
+            recordAction($pdo, 'Created order', 'order', (int) $order_id, 'Product: ' . $product['name'] . ', quantity: ' . $quantity);
 
             // Send email confirmation
             require_once '../includes/mailer.php';
