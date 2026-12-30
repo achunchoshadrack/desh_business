@@ -3,8 +3,9 @@ if (session_status() !== PHP_SESSION_ACTIVE) session_start();
 require_once __DIR__ . '/../../includes/db_connect.php';
 require_once __DIR__ . '/../../includes/company_helper.php';
 if (!isset($_SESSION['branch_csrf_token'])) $_SESSION['branch_csrf_token'] = bin2hex(random_bytes(32));
-function branch_h($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
-function branch_csrf_field() { return '<input type="hidden" name="csrf_token" value="' . branch_h($_SESSION['branch_csrf_token']) . '">'; }
+/** @param mixed $v */
+function branch_h($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+function branch_csrf_field(): string { return '<input type="hidden" name="csrf_token" value="' . branch_h($_SESSION['branch_csrf_token']) . '">'; }
 function branch_verify_csrf() {
     return isset($_POST['csrf_token'], $_SESSION['branch_csrf_token']) &&
         hash_equals($_SESSION['branch_csrf_token'], (string)$_POST['csrf_token']);
@@ -21,6 +22,16 @@ function branch_role() {
 function branch_require_roles(array $roles) {
     if (!branch_is_central() && !branch_is_staff()) {
         header('Location: login.php'); exit;
+    }
+    if (branch_is_staff()) {
+        global $pdo;
+        $stmt = $pdo->prepare("SELECT u.status, b.status AS branch_status FROM branch_users u JOIN branches b ON b.id = u.branch_id WHERE u.id = ? AND u.branch_id = ?");
+        $stmt->execute([(int)$_SESSION['branch_user_id'], (int)$_SESSION['branch_id']]);
+        $account = $stmt->fetch();
+        if (!$account || $account['status'] !== 'active' || $account['branch_status'] !== 'active') {
+            unset($_SESSION['branch_id'], $_SESSION['branch_name'], $_SESSION['branch_db'], $_SESSION['branch_user_id'], $_SESSION['branch_role'], $_SESSION['branch_username'], $_SESSION['branch_central_access'], $_SESSION['branch_otp_user_id']);
+            header('Location: login.php'); exit;
+        }
     }
     if (!in_array(branch_role(), $roles, true)) {
         http_response_code(403); exit('Access denied for this branch role.');
@@ -48,9 +59,15 @@ function branch_db(): PDO {
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => false
     ]);
+    if ($branchPdo->query("SHOW TABLES LIKE 'sales'")->fetchColumn()) {
+        $discountColumn = $branchPdo->query("SHOW COLUMNS FROM sales LIKE 'discount'")->fetch();
+        if (!$discountColumn) {
+            $branchPdo->exec('ALTER TABLE sales ADD COLUMN discount DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER amount_paid');
+        }
+    }
     return $branchPdo;
 }
-function branch_page_header($title) {
+function branch_page_header(string $title): void {
     $name = $_SESSION['branch_name'] ?? 'Branch';
     global $pdo;
     $company = getCompanyInfo($pdo);
@@ -62,13 +79,13 @@ function branch_page_header($title) {
     echo '<nav class="nav"><div class="container"><div style="display:flex;align-items:center;gap:10px;"><img src="'.branch_h($logo).'" alt="Company logo" style="height:40px;max-width:100px;object-fit:contain;"><h1>'.branch_h($name).' - Branch Office</h1></div><button class="hamburger" aria-label="Toggle menu"><span></span><span></span><span></span></button><ul class="nav-links"><li><a href="logout.php">Logout</a></li></ul></div><button type="button" class="sidebar-toggle" aria-controls="app-sidebar" aria-expanded="false" aria-label="Show sidebar">&gt;</button></nav>';
     echo '<div class="layout"><aside class="sidebar" id="app-sidebar" aria-label="Branch navigation"><div class="sidebar-header"><h2>Branch Panel</h2></div><ul class="sidebar-menu">';
     echo '<li><a href="dashboard.php">📊 Dashboard</a></li>';
-    echo '<li><a href="products.php">📦 Products</a></li>';
+    if ($canManage) echo '<li><a href="products.php">📦 Products</a></li>';
     if ($canManage) echo '<li><a href="categories.php">🏷️ Categories</a></li>';
     if ($canManage) echo '<li><a href="suppliers.php">🏭 Suppliers</a></li>';
     if ($canManage) echo '<li><a href="purchases.php">🛒 Purchases</a></li>';
     echo '<li><a href="inventory.php">📋 Inventory</a></li>';
     if ($canManage) echo '<li><a href="stock_correction.php">⚖️ Stocks Correction</a></li>';
-    if (in_array($role, ['central_admin','branch_boss','branch_admin'], true)) echo '<li><a href="stock_transfers.php">↔️ Stock Transfers</a></li>';
+    if (in_array($role, ['central_admin','branch_boss','branch_admin','sales_agent'], true)) echo '<li><a href="stock_transfers.php">↔️ Stock Transfers</a></li>';
     echo '<li><a href="record_sales.php">💰 Record Sales</a></li>';
     echo '<li><a href="sales.php">💰 Sales</a></li>';
     if (in_array($role, ['central_admin','branch_boss','branch_admin','cashier'], true)) echo '<li><a href="payments.php">💳 Payments</a></li>';
@@ -79,7 +96,7 @@ function branch_page_header($title) {
     if ($canManage) echo '<li><a href="production.php">🏭 Production</a></li>';
     if ($canManage) echo '<li><a href="assets.php">🏢 Assets</a></li>';
     echo '<li><a href="monitoring.php">📈 Sales Monitoring</a></li>';
-    if ($canManage) echo '<li><a href="expenses.php">💸 Expenses</a></li>';
+    if ($canManage || $role === 'cashier') echo '<li><a href="expenses.php">💸 Expenses</a></li>';
     if ($canManage) echo '<li><a href="reports.php">📑 Financial Reports</a></li>';
     if ($canManage) echo '<li><a href="financial_statements.php">📑 Financial Statements</a></li>';
     if ($canManage) echo '<li><a href="action_log.php">🕘 System Action Log</a></li>';

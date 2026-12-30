@@ -1,5 +1,6 @@
 <?php
 require_once 'includes/db_connect.php';
+require_once 'includes/sales_payment_schema.php';
 
 try {
     // Check if columns exist before adding them
@@ -37,6 +38,7 @@ try {
         FOREIGN KEY (customer_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (received_by) REFERENCES users(id) ON DELETE SET NULL
     )");
+    ensureSalesPaymentSchema($pdo);
     echo "Created payments table.\n";
     
     // Create debt_management table

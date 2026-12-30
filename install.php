@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS users (
     username VARCHAR(50) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     email VARCHAR(100) NULL UNIQUE,
-    role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'customer') NOT NULL,
+    role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'sales_agent', 'customer') NOT NULL,
     full_name VARCHAR(255) NULL,
     id_number VARCHAR(100) NULL,
     date_of_birth DATE NULL,
@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS products (
     category VARCHAR(50) NULL,
     quality VARCHAR(100) DEFAULT 'good',
     minimum_selling_price DECIMAL(10,2) DEFAULT 0.00,
-    stock_quantity INT DEFAULT 0,
+    stock_quantity DECIMAL(10,2) DEFAULT 0.00,
     supplier_id INT NULL,
     picture VARCHAR(255) NULL,
     status ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
@@ -273,12 +273,14 @@ CREATE TABLE IF NOT EXISTS sales (
     sale_date DATE NOT NULL,
     payment_status ENUM('pending', 'partial', 'paid', 'overdue') NOT NULL DEFAULT 'pending',
     amount_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    discount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     debts DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     amount_owed DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     delivery_status ENUM('loading', 'on_road', 'delivered', 'pending', 'cancelled') NOT NULL DEFAULT 'loading',
     due_date DATE NULL,
     qty_received INT NOT NULL DEFAULT 0,
     qty_not_received INT NOT NULL DEFAULT 0,
+    created_by_name VARCHAR(255) NULL,
     notes TEXT NULL,
     CONSTRAINT fk_sales_customer FOREIGN KEY (customer_id) REFERENCES users(id),
     CONSTRAINT fk_sales_product FOREIGN KEY (product_id) REFERENCES products(id)
@@ -357,6 +359,7 @@ CREATE TABLE IF NOT EXISTS production (
     materials_used JSON NULL,
     quantity_produced INT NOT NULL,
     production_date DATE NOT NULL,
+    created_by_name VARCHAR(255) NULL,
     CONSTRAINT fk_production_product FOREIGN KEY (product_id) REFERENCES products(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL
@@ -413,6 +416,9 @@ CREATE TABLE IF NOT EXISTS expenses (
     category VARCHAR(100) NOT NULL,
     expense_date DATE NOT NULL,
     created_by INT NULL,
+    created_by_name VARCHAR(255) NULL,
+    is_paid TINYINT(1) NOT NULL DEFAULT 0,
+    paid_to VARCHAR(255) NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_expenses_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci

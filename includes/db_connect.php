@@ -22,6 +22,12 @@ try {
     $pdo = new PDO($dsn, $username, $password);
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    if ($pdo->query("SHOW TABLES LIKE 'sales'")->fetchColumn()) {
+        $discountColumn = $pdo->query("SHOW COLUMNS FROM sales LIKE 'discount'")->fetch();
+        if (!$discountColumn) {
+            $pdo->exec('ALTER TABLE sales ADD COLUMN discount DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER amount_paid');
+        }
+    }
 } catch(PDOException $e) {
     die("Connection failed: " . $e->getMessage());
 }

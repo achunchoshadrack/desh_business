@@ -4,6 +4,8 @@ requireRole(['production_manager', 'production_sales_delivery_manager']);
 require_once '../includes/db_connect.php';
 require_once '../includes/inventory_helper.php';
 require_once '../includes/action_audit.php';
+require_once '../includes/production_schema.php';
+ensureProductionCreatorColumn($pdo);
 
 $pageTitle = 'Production Manager Dashboard';
 
@@ -27,8 +29,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             // Insert production record
-            $stmt = $pdo->prepare("INSERT INTO production (product_id, materials_used, quantity_produced, production_date) VALUES (?, ?, ?, CURDATE())");
-            $stmt->execute([$product_id, json_encode([]), $quantity]);
+            $stmt = $pdo->prepare("INSERT INTO production (product_id, materials_used, quantity_produced, production_date, created_by_name) VALUES (?, ?, ?, CURDATE(), ?)");
+            $stmt->execute([$product_id, json_encode([]), $quantity, $user['username']]);
             $production_id = $pdo->lastInsertId();
 
             // Process materials and deduct from inventory
@@ -217,6 +219,7 @@ $materials = $pdo->query("SELECT * FROM products WHERE stock_quantity > 0 ORDER 
             <tr>
                 <th>Product</th>
                 <th>Quantity</th>
+                <th>Produced By</th>
                 <th>Materials Used</th>
                 <th>Date</th>
                 <th>Actions</th>
@@ -227,6 +230,7 @@ $materials = $pdo->query("SELECT * FROM products WHERE stock_quantity > 0 ORDER 
             <tr>
                 <td><?php echo htmlspecialchars($production['product_name']); ?></td>
                 <td><?php echo $production['quantity_produced']; ?></td>
+                <td><?php echo htmlspecialchars($production['created_by_name'] ?? 'Unknown'); ?></td>
                 <td>
                     <?php
                     $materialsUsed = json_decode($production['materials_used'] ?? '', true);

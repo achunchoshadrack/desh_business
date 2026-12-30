@@ -2,6 +2,7 @@
 require_once 'includes/auth.php';
 require_once 'includes/db_connect.php';
 require_once 'includes/company_helper.php';
+require_once 'includes/sales_payment_schema.php';
 require_once 'vendor/autoload.php';
 
 use Dompdf\Dompdf;
@@ -13,6 +14,7 @@ if (!isset($_SESSION['user_id'])) {
     exit;
 }
 requireActiveSoftwareLicense($pdo);
+ensureSalesPaymentSchema($pdo);
 
 if (!isset($_GET['sale_id']) || !is_numeric($_GET['sale_id'])) {
     http_response_code(400);
@@ -60,12 +62,12 @@ foreach ($receiptItems as &$receiptItem) {
     $receiptItem['quantity_received'] = min(max($itemReceived, 0), (int) $receiptItem['quantity']);
     $saleTotal += $itemTotal;
     $amountPaid += $itemPaid;
-    $amountOwed += max(0, $itemTotal - $itemPaid);
+    $amountOwed += max(0, $itemTotal + (float) ($receiptItem['debts'] ?? 0) - $itemPaid - (float) ($receiptItem['discount'] ?? 0));
 }
 unset($receiptItem);
 
 $old_debt_query = $pdo->prepare("
-    SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)), 0)
+    SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)), 0)
     FROM sales
     WHERE customer_id = ?
     AND (sale_date < ? OR (sale_date = ? AND id < ?))
@@ -84,6 +86,7 @@ $logoSrc = getCompanyLogoDataUri($company);
 $escape = static fn($value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 $receiptNumber = str_pad((string) $saleOrderId, 6, '0', STR_PAD_LEFT);
 $customerName = $escape($sale['customer_name']);
+$createdByName = $escape($sale['created_by_name'] ?? 'Unknown');
 $saleDate = date('d/m/Y', strtotime($sale['sale_date']));
 
 function receiptNumberToWords(int $number): string
@@ -274,7 +277,7 @@ ob_start();
             <td colspan="2"><span class="label">PAYMENT DATE</span><span class="value"><?= $escape($saleDate) ?></span></td>
         </tr>
     </table>
-    <div class="customer">Name: <span class="customer-name"><?= $customerName ?></span></div>
+    <div class="customer">Name: <span class="customer-name"><?= $customerName ?></span> &nbsp; Created By: <?= $createdByName ?></div>
     <table class="items">
         <thead>
             <tr>

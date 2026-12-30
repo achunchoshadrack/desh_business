@@ -11,7 +11,27 @@ $rows=$db->query("
     LEFT JOIN inventory i ON i.id=(SELECT i2.id FROM inventory i2 WHERE i2.product_id=p.id ORDER BY i2.last_updated DESC,i2.id DESC LIMIT 1)
     ORDER BY p.name
 ")->fetchAll();
-$missingInventory=$db->query("SELECT id,name,stock_quantity FROM products p WHERE NOT EXISTS (SELECT 1 FROM purchases pu WHERE pu.product_id=p.id) AND NOT EXISTS (SELECT 1 FROM production pr WHERE pr.product_id=p.id)")->fetchAll();
+$getTableColumns = static function (PDO $db, string $table): array {
+    $stmt = $db->prepare('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?');
+    $stmt->execute([$table]);
+    return $stmt->fetchAll(PDO::FETCH_COLUMN);
+};
+$purchaseColumns = $getTableColumns($db, 'purchases');
+$productionColumns = $getTableColumns($db, 'production');
+$historyConditions = [];
+if (in_array('product_id', $purchaseColumns, true)) {
+    $historyConditions[] = 'NOT EXISTS (SELECT 1 FROM purchases pu WHERE pu.product_id = p.id)';
+}
+if (in_array('product_id', $productionColumns, true)) {
+    $historyConditions[] = 'NOT EXISTS (SELECT 1 FROM production pr WHERE pr.product_id = p.id)';
+} elseif (in_array('item_name', $productionColumns, true)) {
+    $historyConditions[] = 'NOT EXISTS (SELECT 1 FROM production pr WHERE pr.item_name = p.name)';
+}
+$missingInventoryQuery = 'SELECT p.id, p.name, p.stock_quantity FROM products p';
+if ($historyConditions) {
+    $missingInventoryQuery .= ' WHERE ' . implode(' AND ', $historyConditions);
+}
+$missingInventory = $db->query($missingInventoryQuery)->fetchAll();
 $lowStock=$db->query("SELECT id,name,COALESCE(stock_quantity,0) stock_quantity FROM products WHERE COALESCE(stock_quantity,0)<10 ORDER BY stock_quantity,name")->fetchAll();
 branch_page_header('Inventory');
 echo '<h2>Branch Inventory</h2>';

@@ -1,7 +1,8 @@
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/../includes/sales_payment_schema.php';
 branch_require_roles(['central_admin','branch_boss','branch_admin','cashier']);
-$db=branch_db(); $message=''; $error='';
+$db=branch_db(); ensureSalesPaymentSchema($db); $message=''; $error='';
 if($_SERVER['REQUEST_METHOD']==='POST') {
  if(!branch_verify_csrf()) $error='Session expired.';
  else {
@@ -10,9 +11,9 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
   else {
    try {
     $db->beginTransaction();
-    $st=$db->prepare("SELECT id,quantity,sale_price,amount_paid FROM sales WHERE id=? FOR UPDATE"); $st->execute([$saleId]); $sale=$st->fetch();
+    $st=$db->prepare("SELECT id,quantity,sale_price,amount_paid,discount,debts FROM sales WHERE id=? FOR UPDATE"); $st->execute([$saleId]); $sale=$st->fetch();
     if(!$sale) throw new RuntimeException('Sale not found.');
-    $balance=max(0,((float)$sale['quantity']*(float)$sale['sale_price'])-(float)$sale['amount_paid']);
+    $balance=max(0,((float)$sale['quantity']*(float)$sale['sale_price'])+(float)$sale['debts']-(float)$sale['amount_paid']-(float)$sale['discount']);
     if($amount>$balance) throw new RuntimeException('Payment exceeds outstanding balance.');
     $newPaid=(float)$sale['amount_paid']+$amount; $newBalance=$balance-$amount;
     $status=$newBalance<=0.00001?'paid':'partial';
@@ -23,7 +24,7 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
   }
  }
 }
-$due=$db->query("SELECT s.id,s.sale_date,p.name,s.quantity,s.sale_price,s.amount_paid,(s.quantity*s.sale_price-s.amount_paid) AS balance FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE (s.quantity*s.sale_price)>s.amount_paid ORDER BY s.id DESC")->fetchAll();
+$due=$db->query("SELECT s.id,s.sale_date,p.name,s.quantity,s.sale_price,s.amount_paid,GREATEST(s.quantity*s.sale_price+COALESCE(s.debts,0)-COALESCE(s.amount_paid,0)-COALESCE(s.discount,0),0) AS balance FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE GREATEST(s.quantity*s.sale_price+COALESCE(s.debts,0)-COALESCE(s.amount_paid,0)-COALESCE(s.discount,0),0)>0 ORDER BY s.id DESC")->fetchAll();
 branch_page_header('Cashier');
 echo '<h2>Branch Cashier</h2>'; if($message) echo '<div class="success-message">'.branch_h($message).'</div>'; if($error) echo '<div class="error-message">'.branch_h($error).'</div>';
 echo '<div class="card branch-cashier-card"><h3>Outstanding Payments</h3><div class="table-responsive branch-cashier-table-wrap"><table class="table branch-cashier-table"><thead><tr><th>Sale</th><th>Date</th><th>Product</th><th>Total</th><th>Paid</th><th>Balance</th><th>Collect payment</th></tr></thead><tbody>';

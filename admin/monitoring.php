@@ -2,6 +2,8 @@
 require_once '../includes/auth.php';
 requireRole(['admin', 'production_manager', 'worker']);
 require_once '../includes/db_connect.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
 
 $pageTitle = 'Sales & Debt Monitoring System';
 
@@ -26,12 +28,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_payment'])) {
             if ($sale) {
                 $total_amount = $sale['quantity'] * $sale['sale_price'];
                 $current_paid = $sale['amount_paid'] ?? 0;
-                $balance_due = max(0, $total_amount - $current_paid);
+                $discount = (float) ($sale['discount'] ?? 0);
+                $debts = (float) ($sale['debts'] ?? 0);
+                $balance_due = max(0, $total_amount + $debts - $current_paid - $discount);
                 if ($amount > $balance_due) {
                     throw new Exception('Payment cannot exceed the remaining balance.');
                 }
                 $new_total_paid = $current_paid + $amount;
-                $new_balance_due = max(0, $total_amount - $new_total_paid);
+                $new_balance_due = max(0, $total_amount + $debts - $new_total_paid - $discount);
                 
                 $payment_status = $new_balance_due <= 0.009 ? 'paid' : ($new_total_paid > 0 ? 'partial' : 'pending');
                 
@@ -83,7 +87,7 @@ function updateCustomerDebt($pdo, $customer_id) {
     // Calculate total debt for customer
     $stmt = $pdo->prepare("
         SELECT 
-            SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)) as total_debt,
+            SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)) as total_debt,
             MAX(sale_date) as last_sale_date
         FROM sales
         WHERE customer_id = ?
@@ -116,7 +120,7 @@ $salesQuery = "
         u.email as customer_email,
         (s.quantity * s.sale_price) as total_amount,
         COALESCE(s.amount_paid, 0) as amount_paid,
-        GREATEST((s.quantity * s.sale_price) - COALESCE(s.amount_paid, 0), 0) as balance_due,
+        GREATEST((s.quantity * s.sale_price) + COALESCE(s.debts, 0) - COALESCE(s.amount_paid, 0) - COALESCE(s.discount, 0), 0) as balance_due,
         CASE 
             WHEN s.payment_status = 'pending' AND DATEDIFF(CURDATE(), s.sale_date) > 30 THEN 'overdue'
             ELSE s.payment_status 
@@ -136,7 +140,7 @@ $debtSummary = $pdo->query("
         COALESCE(SUM(customer_debt), 0) as total_outstanding_debt,
         COALESCE(AVG(customer_debt), 0) as average_debt
     FROM (
-        SELECT customer_id, SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)) as customer_debt
+        SELECT customer_id, SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)) as customer_debt
         FROM sales
         GROUP BY customer_id
         HAVING customer_debt > 0
@@ -153,7 +157,7 @@ $topDebtors = $pdo->query("
         u.username as customer_name,
         u.email as customer_email
     FROM (
-        SELECT customer_id, SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)) as customer_debt
+        SELECT customer_id, SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)) as customer_debt
         FROM sales
         GROUP BY customer_id
         HAVING customer_debt > 0

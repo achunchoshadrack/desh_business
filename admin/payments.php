@@ -3,6 +3,8 @@ require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
 require_once '../includes/action_audit.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
 
 $salaryPaymentColumns = [
     'payment_month' => 'VARCHAR(10) NULL',

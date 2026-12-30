@@ -41,7 +41,7 @@ $pageTitle = $pageTitle ?? ($company['company_name'] ?? 'Gods Firm Ltd');
                 <li><a href="../logout.php">Logout</a></li>
             </ul>
         </div>
-        <?php if (hasRole('admin') || (isset($_SESSION["role"]) && in_array($_SESSION["role"], ["worker", "production_manager", "production_sales_delivery_manager", "cashier"], true))): ?>
+        <?php if (hasRole('admin') || (isset($_SESSION["role"]) && in_array($_SESSION["role"], ["worker", "sales_agent", "production_manager", "production_sales_delivery_manager", "cashier"], true))): ?>
             <button type="button" class="sidebar-toggle" aria-controls="app-sidebar" aria-expanded="false" aria-label="Show sidebar">&gt;</button>
         <?php endif; ?>
     </nav>
@@ -100,6 +100,20 @@ $pageTitle = $pageTitle ?? ($company['company_name'] ?? 'Gods Firm Ltd');
             </ul>
         </aside>
         <main class="main-content">
+<?php elseif (isset($_SESSION["role"]) && $_SESSION["role"] === "sales_agent"): ?>
+    <div class="layout">
+        <aside class="sidebar" id="app-sidebar" aria-label="Sales agent navigation">
+            <div class="sidebar-header">
+                <h2>Sales Agent</h2>
+            </div>
+            <ul class="sidebar-menu">
+                <li><a href="../worker/sales.php">💰 Record &amp; View Sales</a></li>
+                <li><a href="../admin/inventory.php">📋 Inventory &amp; Low Stock</a></li>
+                <li><a href="../admin/debts.php">💸 Debt Management</a></li>
+                <li><a href="../logout.php">🚪 Logout</a></li>
+            </ul>
+        </aside>
+        <main class="main-content">
 <?php elseif (isset($_SESSION["role"]) && $_SESSION["role"] === "production_manager"): ?>
     <div class="layout">
         <aside class="sidebar" id="app-sidebar" aria-label="Production manager navigation">
@@ -137,6 +151,7 @@ $pageTitle = $pageTitle ?? ($company['company_name'] ?? 'Gods Firm Ltd');
                 <li><a href="../cashier/dashboard.php">💳 Cashier Dashboard</a></li>
                 <li><a href="../admin/sales.php">💰 Sales</a></li>
                 <li><a href="../admin/debts.php">💸 Debts</a></li>
+                <li><a href="../admin/expenses.php">💸 Expenses</a></li>
                 <li><a href="../logout.php">🚪 Logout</a></li>
             </ul>
         </aside>

@@ -1,25 +1,28 @@
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/../includes/sales_payment_schema.php';
 branch_require_roles(['central_admin','branch_boss','branch_admin','sales_agent','cashier']);
 $db = branch_db();
+ensureSalesPaymentSchema($db);
 
 $salesCount = (int)$db->query("SELECT COUNT(*) FROM sales")->fetchColumn();
 $totalRevenue = (float)$db->query("SELECT COALESCE(SUM(amount_paid),0) FROM sales")->fetchColumn();
-$outstandingDebt = (float)$db->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid,0),0)),0) FROM sales")->fetchColumn();
+$outstandingDebt = (float)$db->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(amount_paid,0) - COALESCE(discount,0),0)),0) FROM sales")->fetchColumn();
 $recentSalesRevenue = (float)$db->query("SELECT COALESCE(SUM(amount_paid),0) FROM sales WHERE sale_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)")->fetchColumn();
 $recentSalesCount = (int)$db->query("SELECT COUNT(*) FROM sales WHERE sale_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)")->fetchColumn();
-$paidSalesCount = (int)$db->query("SELECT COUNT(*) FROM sales WHERE GREATEST(quantity * sale_price - COALESCE(amount_paid,0),0) <= 0.009")->fetchColumn();
-$partialSalesCount = (int)$db->query("SELECT COUNT(*) FROM sales WHERE COALESCE(amount_paid,0) > 0 AND GREATEST(quantity * sale_price - COALESCE(amount_paid,0),0) > 0.009")->fetchColumn();
-$pendingSalesCount = (int)$db->query("SELECT COUNT(*) FROM sales WHERE COALESCE(amount_paid,0) <= 0")->fetchColumn();
+$paidSalesCount = (int)$db->query("SELECT COUNT(*) FROM sales WHERE GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(amount_paid,0) - COALESCE(discount,0),0) <= 0.009")->fetchColumn();
+$partialSalesCount = (int)$db->query("SELECT COUNT(*) FROM sales WHERE COALESCE(amount_paid,0) > 0 AND GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(amount_paid,0) - COALESCE(discount,0),0) > 0.009")->fetchColumn();
+$pendingSalesCount = (int)$db->query("SELECT COUNT(*) FROM sales WHERE COALESCE(amount_paid,0) <= 0 AND GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(discount,0),0) > 0.009")->fetchColumn();
 $orders = $db->query("
     SELECT COALESCE(s.sale_order_id,s.id) AS order_id,
            MAX(s.sale_date) AS sale_date,
            COALESCE(u.username,'Walk-in customer') AS customer_name,
+           MAX(s.created_by_name) AS created_by_name,
            GROUP_CONCAT(p.name ORDER BY s.id SEPARATOR ', ') AS products,
            SUM(s.quantity) AS quantity,
            SUM(s.quantity*s.sale_price) AS total,
            SUM(COALESCE(s.amount_paid,0)) AS amount_paid,
-           SUM(GREATEST(s.quantity*s.sale_price-COALESCE(s.amount_paid,0),0)) AS amount_owed
+           SUM(GREATEST(s.quantity*s.sale_price+COALESCE(s.debts,0)-COALESCE(s.amount_paid,0)-COALESCE(s.discount,0),0)) AS amount_owed
     FROM sales s
     LEFT JOIN products p ON p.id=s.product_id
     LEFT JOIN users u ON u.id=s.customer_id
@@ -61,13 +64,14 @@ branch_page_header('Sales Management');
     </div>
     <div style="overflow-x:auto;">
         <table class="table">
-            <thead><tr><th>Order #</th><th>Date</th><th>Customer</th><th>Products</th><th>Quantity</th><th>Order Total</th><th>Amount Paid</th><th>Amount Owed</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Order #</th><th>Date</th><th>Customer</th><th>Created By</th><th>Products</th><th>Quantity</th><th>Order Total</th><th>Amount Paid</th><th>Amount Owed</th><th>Actions</th></tr></thead>
             <tbody>
             <?php foreach ($orders as $order): ?>
                 <tr>
                     <td><?php echo (int)$order['order_id']; ?></td>
                     <td><?php echo branch_h($order['sale_date']); ?></td>
                     <td><?php echo branch_h($order['customer_name']); ?></td>
+                    <td><?php echo branch_h($order['created_by_name'] ?? 'Unknown'); ?></td>
                     <td><?php echo branch_h($order['products']); ?></td>
                     <td><?php echo (int)$order['quantity']; ?></td>
                     <td><?php echo number_format((float)$order['total'],2); ?> XAF</td>
@@ -80,7 +84,7 @@ branch_page_header('Sales Management');
                     </td>
                 </tr>
             <?php endforeach; ?>
-            <?php if (!$orders): ?><tr><td colspan="9" style="text-align:center;color:#666;">No sales recorded.</td></tr><?php endif; ?>
+            <?php if (!$orders): ?><tr><td colspan="10" style="text-align:center;color:#666;">No sales recorded.</td></tr><?php endif; ?>
             </tbody>
         </table>
     </div>

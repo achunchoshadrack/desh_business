@@ -9,29 +9,29 @@ require_once __DIR__ . '/license.php';
 
 // Ensure status column exists
 try { $pdo->exec("ALTER TABLE users ADD COLUMN status VARCHAR(10) DEFAULT 'active'"); } catch (Exception $e) {}
-try { $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'customer') NOT NULL"); } catch (Exception $e) {}
+try { $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'sales_agent', 'customer') NOT NULL"); } catch (Exception $e) {}
 try { $pdo->exec("ALTER TABLE sales MODIFY COLUMN delivery_status ENUM('loading', 'on_road', 'delivered', 'pending', 'cancelled') NOT NULL DEFAULT 'loading'"); } catch (Exception $e) {}
 replayPostResult($pdo);
 
 // Function to check if user is logged in
-function isLoggedIn() {
+function isLoggedIn(): bool {
     return isset($_SESSION['user_id']);
 }
 
-function isAdminRole($role) {
+function isAdminRole(string $role): bool {
     return in_array($role, ['admin', 'boss_ceo', 'secretary'], true);
 }
 
-function isAccountCreatingAdmin() {
+function isAccountCreatingAdmin(): bool {
     return ($_SESSION['role'] ?? null) === 'admin';
 }
 
-function isValidUserRole($role) {
-    return in_array($role, ['admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'customer'], true);
+function isValidUserRole(string $role): bool {
+    return in_array($role, ['admin', 'boss_ceo', 'secretary', 'production_manager', 'production_sales_delivery_manager', 'cashier', 'worker', 'sales_agent', 'customer'], true);
 }
 
 // Function to check user role
-function hasRole($role) {
+function hasRole(string $role): bool {
     if ($role === 'admin') {
         return isset($_SESSION['role']) && isAdminRole($_SESSION['role']);
     }
@@ -40,7 +40,7 @@ function hasRole($role) {
 }
 
 // Function to require login
-function requireLogin($requireLicense = true) {
+function requireLogin(bool $requireLicense = true): void {
     $scriptPath = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
     $applicationBase = rtrim(str_replace('\\', '/', dirname(dirname($scriptPath))), '/');
     if (!isLoggedIn()) {
@@ -72,7 +72,8 @@ function requireLogin($requireLicense = true) {
 }
 
 // Function to require specific role
-function requireRole($role) {
+/** @param string|string[] $role */
+function requireRole($role): void {
     requireLogin();
     
     // Handle array of roles
@@ -98,7 +99,7 @@ function requireRole($role) {
 }
 
 // Function to login user
-function loginUser($username, $password) {
+function loginUser(string $username, string $password): bool {
     global $pdo;
 
 $stmt = $pdo->prepare("SELECT id, username, password, role, status FROM users WHERE username = ?");
@@ -122,7 +123,7 @@ function logoutUser() {
 }
 
 // Function to register new user (for customers)
-function registerUser($username, $password, $email, $role = 'customer') {
+function registerUser(string $username, string $password, string $email, string $role = 'customer'): bool {
     global $pdo;
 
     // Check if username or email already exists

@@ -3,6 +3,8 @@ require_once '../includes/auth.php';
 requireRole('cashier');
 require_once '../includes/db_connect.php';
 require_once '../includes/company_helper.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
 $company = getCompanyInfo($pdo);
 $pageTitle = 'Cashier Dashboard';
 $message = '';
@@ -39,7 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['validate_payment'])) 
     }
 }
 if (empty($_SESSION['cashier_csrf'])) $_SESSION['cashier_csrf'] = bin2hex(random_bytes(32));
-$outstanding = $pdo->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid,0),0)),0) FROM sales")->fetchColumn();
+$outstanding = $pdo->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(amount_paid,0) - COALESCE(discount,0),0)),0) FROM sales")->fetchColumn();
 $todaySales = $pdo->query("SELECT COALESCE(SUM(amount_paid),0) FROM sales WHERE sale_date = CURDATE()")->fetchColumn();
 $recentPayments = $pdo->query("SELECT COALESCE(SUM(amount),0) FROM payments WHERE validation_status = 'received' AND (received_at >= CURDATE() OR (received_at IS NULL AND payment_date >= CURDATE()))")->fetchColumn();
 $pendingPayments = $pdo->query("

@@ -30,7 +30,7 @@ $companyLogoPath = getCompanyLogoPath($company);
     </div>
     <main class="container" style="padding:48px 12px;">
         <section class="card" style="max-width:760px;margin:0 auto;text-align:center;">
-            <img src="<?php echo htmlspecialchars($companyLogoPath); ?>" alt="Company logo" style="width:auto;height:64px;max-width:180px;margin-bottom:16px;">
+            <img src="../<?php echo htmlspecialchars($companyLogoPath); ?>" alt="Company logo" style="width:auto;height:64px;max-width:180px;margin-bottom:16px;">
             <h2>Choose an Application</h2>
             <p>Select where you want to work for this session.</p>
             <div style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:24px;">

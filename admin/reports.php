@@ -2,6 +2,10 @@
 require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
+require_once '../includes/assets_schema.php';
+ensureAssetsSchema($pdo);
 require_once '../includes/company_helper.php';
 $company = getCompanyInfo($pdo);
 
@@ -143,9 +147,21 @@ $letterheadHtml = "
 ";
 
 // Handle PDF download
-if (isset($_GET['download']) && in_array($_GET['download'], ['income_statement', 'balance_sheet'])) {
+if (isset($_GET['download'])) {
+    if (!is_string($_GET['download']) ||
+        !in_array($_GET['download'], ['income_statement', 'balance_sheet'], true)) {
+        http_response_code(400);
+        exit('Invalid report type.');
+    }
+
     $reportType = $_GET['download'];
     $reportTitleHtml = ($reportType === 'balance_sheet') ? 'BALANCE SHEET' : 'INCOME STATEMENT';
+    $grossProfit = 0.0;
+    $operatingIncome = 0.0;
+    $netIncome = 0.0;
+    $totalLiabilities = 0.0;
+    $equity = 0.0;
+    $html = null;
 
     // Calculate report data (same logic as below)
     if ($reportType === 'income_statement') {
@@ -160,7 +176,7 @@ if (isset($_GET['download']) && in_array($_GET['download'], ['income_statement',
         $salesRevenue = $directSalesRevenue;
 
         $salesDebt = $pdo->prepare("
-            SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)), 0) as total_debt
+            SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)), 0) as total_debt
             FROM sales
             WHERE sale_date >= ? AND sale_date < ?
         ");
@@ -393,6 +409,9 @@ if (isset($_GET['download']) && in_array($_GET['download'], ['income_statement',
 
     // Create PDF
     $dompdf = new Dompdf($options);
+    if ($html === null) {
+        throw new RuntimeException('Unable to generate the requested report.');
+    }
     $dompdf->loadHtml($html);
     $dompdf->setPaper('A4', 'portrait');
     $dompdf->render();
@@ -419,7 +438,7 @@ $directSalesRevenue = $directSalesRevenue->fetch()['revenue'] ?? 0;
 $salesRevenue = $directSalesRevenue;
 
 $salesDebt = $pdo->prepare("
-    SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)), 0) as total_debt
+    SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)), 0) as total_debt
     FROM sales
     WHERE sale_date >= ? AND sale_date < ?
 ");

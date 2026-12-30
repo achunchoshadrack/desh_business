@@ -7,16 +7,17 @@ if (!in_array($_SESSION['role'] ?? '', ['admin', 'boss_ceo'], true)) {
 }
 require_once __DIR__ . '/../includes/db_connect.php';
 
-function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
-function branchCsrf() {
+/** @param mixed $v */
+function h($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+function branchCsrf(): string {
     if (empty($_SESSION['branch_csrf'])) $_SESSION['branch_csrf'] = bin2hex(random_bytes(32));
     return $_SESSION['branch_csrf'];
 }
-function branchPostValid() {
+function branchPostValid(): bool {
     return isset($_POST['csrf']) && isset($_SESSION['branch_csrf']) &&
         hash_equals($_SESSION['branch_csrf'], (string)$_POST['csrf']);
 }
-function branchDbIdentifier($name) {
+function branchDbIdentifier(string $name): string {
     if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $name)) throw new RuntimeException('Invalid database identifier.');
     return '`' . $name . '`';
 }
@@ -41,6 +42,7 @@ function provisionBranchDatabase(PDO $pdo, string $sourceDb, string $targetDb): 
     }
 }
 $message = ''; $error = '';
+$manageBranchId = max(0, (int)($_GET['manage_branch'] ?? $_POST['manage_branch'] ?? 0));
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!branchPostValid()) {
         $error = 'Your form session expired. Reload and try again.';
@@ -77,6 +79,60 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $pdo->prepare("INSERT INTO branch_users (branch_id, username, password_hash, full_name, email, role) VALUES (?, ?, ?, ?, ?, ?)");
                 $stmt->execute([$branchId, $username, password_hash($password, PASSWORD_DEFAULT), $fullName ?: null, $email ?: null, $role]);
                 $message = 'Branch user created successfully.';
+                $manageBranchId = $branchId;
+            } elseif (isset($_POST['update_branch_user'])) {
+                $branchId = (int)($_POST['branch_id'] ?? 0);
+                $userId = (int)($_POST['user_id'] ?? 0);
+                $username = trim($_POST['username'] ?? '');
+                $fullName = trim($_POST['full_name'] ?? '');
+                $email = trim($_POST['user_email'] ?? '');
+                $role = $_POST['role'] ?? '';
+                if ($branchId < 1 || $userId < 1 ||
+                    !preg_match('/^[A-Za-z0-9_.-]{3,50}$/', $username) ||
+                    strlen($fullName) > 150 || strlen($email) > 120 ||
+                    ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) ||
+                    !in_array($role, ['branch_boss', 'branch_admin', 'sales_agent', 'cashier'], true)) {
+                    throw new RuntimeException('Enter a valid username, email, and branch role.');
+                }
+                $stmt = $pdo->prepare('SELECT id FROM branch_users WHERE id = ? AND branch_id = ?');
+                $stmt->execute([$userId, $branchId]);
+                if (!$stmt->fetch()) throw new RuntimeException('Branch user not found.');
+                $stmt = $pdo->prepare('UPDATE branch_users SET username = ?, full_name = ?, email = ?, role = ?, otp_code = NULL, otp_expiry = NULL WHERE id = ? AND branch_id = ?');
+                $stmt->execute([$username, $fullName ?: null, $email ?: null, $role, $userId, $branchId]);
+                $message = 'Branch user account updated.';
+                $manageBranchId = $branchId;
+            } elseif (isset($_POST['reset_branch_user_password'])) {
+                $branchId = (int)($_POST['branch_id'] ?? 0);
+                $userId = (int)($_POST['user_id'] ?? 0);
+                $password = (string)($_POST['new_password'] ?? '');
+                $passwordConfirmation = (string)($_POST['confirm_password'] ?? '');
+                if ($branchId < 1 || $userId < 1 || strlen($password) < 10) {
+                    throw new RuntimeException('Branch passwords must be at least 10 characters.');
+                }
+                if ($password !== $passwordConfirmation) throw new RuntimeException('The password confirmation does not match.');
+                $stmt = $pdo->prepare('UPDATE branch_users SET password_hash = ?, otp_code = NULL, otp_expiry = NULL WHERE id = ? AND branch_id = ?');
+                $stmt->execute([password_hash($password, PASSWORD_DEFAULT), $userId, $branchId]);
+                if ($stmt->rowCount() < 1) throw new RuntimeException('Branch user not found.');
+                $message = 'Branch user password reset.';
+                $manageBranchId = $branchId;
+            } elseif (isset($_POST['toggle_branch_user_status'])) {
+                $branchId = (int)($_POST['branch_id'] ?? 0);
+                $userId = (int)($_POST['user_id'] ?? 0);
+                $status = $_POST['new_status'] ?? '';
+                if ($branchId < 1 || $userId < 1 || !in_array($status, ['active', 'inactive'], true)) {
+                    throw new RuntimeException('Invalid branch user status request.');
+                }
+                if ($status === 'inactive') {
+                    $stmt = $pdo->prepare("UPDATE branch_users SET status = 'inactive', otp_code = NULL, otp_expiry = NULL WHERE id = ? AND branch_id = ?");
+                } else {
+                    $stmt = $pdo->prepare("UPDATE branch_users SET status = 'active' WHERE id = ? AND branch_id = ?");
+                }
+                $stmt->execute([$userId, $branchId]);
+                $exists = $pdo->prepare('SELECT id FROM branch_users WHERE id = ? AND branch_id = ?');
+                $exists->execute([$userId, $branchId]);
+                if (!$exists->fetch()) throw new RuntimeException('Branch user not found.');
+                $message = 'Branch user status updated.';
+                $manageBranchId = $branchId;
             } elseif (isset($_POST['toggle_branch'])) {
                 $id = (int)($_POST['branch_id'] ?? 0);
                 $stmt = $pdo->prepare("UPDATE branches SET status = IF(status='active','inactive','active') WHERE id = ?");
@@ -89,6 +145,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 $branches = $pdo->query("SELECT b.*, (SELECT COUNT(*) FROM branch_users u WHERE u.branch_id=b.id) AS user_count FROM branches b ORDER BY b.id DESC")->fetchAll();
+$managedBranch = null;
+$branchUsers = [];
+if ($manageBranchId > 0) {
+    $stmt = $pdo->prepare('SELECT id, branch_code, branch_name FROM branches WHERE id = ?');
+    $stmt->execute([$manageBranchId]);
+    $managedBranch = $stmt->fetch();
+    if ($managedBranch) {
+        $stmt = $pdo->prepare('SELECT id, username, full_name, email, role, status FROM branch_users WHERE branch_id = ? ORDER BY id DESC');
+        $stmt->execute([$manageBranchId]);
+        $branchUsers = $stmt->fetchAll();
+    }
+}
 ?>
 <?php include __DIR__ . '/../includes/header.php'; ?>
 <div class="container" style="max-width:1100px;padding:24px 12px">
@@ -126,11 +194,60 @@ $branches = $pdo->query("SELECT b.*, (SELECT COUNT(*) FROM branch_users u WHERE 
     <div style="overflow-x:auto"><table><thead><tr><th>Code</th><th>Branch</th><th>Database</th><th>Staff</th><th>Status</th><th>Actions</th></tr></thead><tbody>
     <?php foreach($branches as $b): ?><tr>
       <td><?=h($b['branch_code'])?></td><td><?=h($b['branch_name'])?></td><td><?=h($b['database_name'])?></td><td><?= (int)$b['user_count']?></td><td><?=h($b['status'])?></td>
-      <td><a class="btn btn-primary" href="../branch/enter.php?id=<?=$b['id']?>">Open</a>
+      <td><a class="btn btn-primary" href="?manage_branch=<?=$b['id']?>">Manage accounts</a>
+      <a class="btn btn-primary" href="../branch/enter.php?id=<?=$b['id']?>">Open</a>
       <form method="post" style="display:inline"><input type="hidden" name="csrf" value="<?=h(branchCsrf())?>"><input type="hidden" name="branch_id" value="<?=$b['id']?>"><button class="btn btn-secondary" name="toggle_branch" value="1">Toggle</button></form></td>
     </tr><?php endforeach; ?>
     <?php if (!$branches): ?><tr><td colspan="6">No branches registered.</td></tr><?php endif; ?>
     </tbody></table></div>
   </section>
+  <?php if ($managedBranch): ?>
+  <section class="card" style="margin-top:20px">
+    <h3>Branch Accounts: <?=h($managedBranch['branch_code'].' - '.$managedBranch['branch_name'])?></h3>
+    <div style="overflow-x:auto"><table><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Manage account</th></tr></thead><tbody>
+    <?php foreach ($branchUsers as $user): ?>
+      <tr>
+        <td><?=h($user['username'])?></td><td><?=h($user['full_name'] ?? '')?></td><td><?=h($user['email'] ?? '')?></td><td><?=h($user['role'])?></td><td><?=h($user['status'])?></td>
+        <td>
+          <details>
+            <summary>Edit account / reset password</summary>
+            <form method="post" style="min-width:240px">
+              <input type="hidden" name="csrf" value="<?=h(branchCsrf())?>">
+              <input type="hidden" name="branch_id" value="<?=$manageBranchId?>">
+              <input type="hidden" name="manage_branch" value="<?=$manageBranchId?>">
+              <input type="hidden" name="user_id" value="<?=(int)$user['id']?>">
+              <div class="form-group"><label>Username</label><input name="username" value="<?=h($user['username'])?>" required minlength="3" maxlength="50"></div>
+              <div class="form-group"><label>Full name</label><input name="full_name" maxlength="150" value="<?=h($user['full_name'] ?? '')?>"></div>
+              <div class="form-group"><label>Email</label><input type="email" name="user_email" maxlength="120" value="<?=h($user['email'] ?? '')?>"></div>
+              <div class="form-group"><label>Role</label><select name="role" required><?php foreach (['branch_boss' => 'Branch Boss', 'branch_admin' => 'Branch Admin', 'sales_agent' => 'Sales Agent', 'cashier' => 'Cashier'] as $roleValue => $roleLabel): ?><option value="<?=h($roleValue)?>" <?=$user['role'] === $roleValue ? 'selected' : ''?>><?=h($roleLabel)?></option><?php endforeach; ?></select></div>
+              <button class="btn btn-primary" name="update_branch_user" value="1">Save account changes</button>
+            </form>
+            <form method="post" style="min-width:240px">
+              <input type="hidden" name="csrf" value="<?=h(branchCsrf())?>">
+              <input type="hidden" name="branch_id" value="<?=$manageBranchId?>">
+              <input type="hidden" name="manage_branch" value="<?=$manageBranchId?>">
+              <input type="hidden" name="user_id" value="<?=(int)$user['id']?>">
+              <div class="form-group"><label>New password (minimum 10 characters)</label><input type="password" name="new_password" minlength="10" autocomplete="new-password" required></div>
+              <div class="form-group"><label>Confirm password</label><input type="password" name="confirm_password" minlength="10" autocomplete="new-password" required></div>
+              <button class="btn btn-primary" name="reset_branch_user_password" value="1">Reset password</button>
+            </form>
+            <form method="post">
+              <input type="hidden" name="csrf" value="<?=h(branchCsrf())?>">
+              <input type="hidden" name="branch_id" value="<?=$manageBranchId?>">
+              <input type="hidden" name="manage_branch" value="<?=$manageBranchId?>">
+              <input type="hidden" name="user_id" value="<?=(int)$user['id']?>">
+              <input type="hidden" name="new_status" value="<?=$user['status'] === 'active' ? 'inactive' : 'active'?>">
+              <button class="btn btn-secondary" name="toggle_branch_user_status" value="1"><?=$user['status'] === 'active' ? 'Deactivate' : 'Activate'?> account</button>
+            </form>
+          </details>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    <?php if (!$branchUsers): ?><tr><td colspan="6">No accounts in this branch.</td></tr><?php endif; ?>
+    </tbody></table></div>
+  </section>
+  <?php elseif ($manageBranchId > 0): ?>
+    <div class="error-message">The selected branch was not found.</div>
+  <?php endif; ?>
 </div>
 <?php include __DIR__ . '/../includes/footer.php'; ?>

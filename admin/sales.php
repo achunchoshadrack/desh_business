@@ -2,7 +2,11 @@
 require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
 require_once '../includes/sale_deletion_requests.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
 ensureSaleDeletionRequestsTable($pdo);
 
 $pageTitle = 'Sales Management';
@@ -29,6 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['approve_sale_deletio
                 throw new Exception('Sale deletion request not found.');
             }
 
+            $orderSales = [];
             if (isset($_POST['approve_sale_deletion'])) {
                 $stmt = $pdo->prepare('SELECT id, product_id, quantity FROM sales WHERE COALESCE(sale_order_id, id) = ? FOR UPDATE');
                 $stmt->execute([$deletionRequest['sale_order_id']]);
@@ -135,7 +140,7 @@ foreach ($sales as $sale) {
         $qtyReceived = (int) $sale['quantity'];
     }
     $qtyReceived = min(max($qtyReceived, 0), (int) $sale['quantity']);
-    $amountOwed = max(0, $lineTotal - $amountPaid);
+    $amountOwed = max(0, $lineTotal + (float) ($sale['debts'] ?? 0) - $amountPaid - (float) ($sale['discount'] ?? 0));
     $qtyNotReceived = max(0, (int) $sale['quantity'] - $qtyReceived);
 
     if (!isset($saleOrders[$orderId])) {
@@ -143,6 +148,7 @@ foreach ($sales as $sale) {
             'id' => $orderId,
             'date' => $sale['sale_date'],
             'customer' => $sale['customer_name'],
+            'createdBy' => $sale['created_by_name'] ?? null,
             'products' => [],
             'quantity' => 0,
             'total' => 0,
@@ -162,15 +168,10 @@ foreach ($sales as $sale) {
         && $qtyNotReceived === 0;
 }
 
-foreach ($saleOrders as &$saleOrder) {
-    $saleOrder['products'] = implode(', ', $saleOrder['products']);
-}
-unset($saleOrder);
-
 // Approved orders are also recorded in sales; use paid sales as the income source.
 $salesRevenue = $pdo->query("SELECT COALESCE(SUM(amount_paid), 0) FROM sales")->fetchColumn() ?? 0;
 $totalRevenue = $salesRevenue;
-$outstandingSalesDebt = $pdo->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)), 0) FROM sales")->fetchColumn() ?? 0;
+$outstandingSalesDebt = $pdo->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)), 0) FROM sales")->fetchColumn() ?? 0;
 
 // Calculate total transactions as sum of order count + sales count
 $orderCount = $pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('processing', 'shipped', 'delivered')")->fetchColumn() ?? 0;
@@ -196,6 +197,7 @@ if ($salesStats && $salesStats['total_revenue'] > 0) {
 }
 
 // Recent collected sales income (last 30 days).
+// cspell:ignore CURDATE
 $recentSalesRevenue = $pdo->query("
     SELECT COALESCE(SUM(amount_paid), 0) as revenue, COUNT(*) as count
     FROM sales
@@ -348,6 +350,7 @@ $orders = $pdo->query("
                 <th>Order #</th>
                 <th>Date</th>
                 <th>Customer</th>
+                <th>Created By</th>
                 <th>Products</th>
                 <th>Qty</th>
                 <th>Order Total</th>
@@ -362,7 +365,8 @@ $orders = $pdo->query("
                 <td><?php echo $saleOrder['id']; ?></td>
                 <td><?php echo date('Y-m-d', strtotime($saleOrder['date'])); ?></td>
                 <td><?php echo htmlspecialchars($saleOrder['customer']); ?></td>
-                <td><?php echo htmlspecialchars($saleOrder['products']); ?></td>
+                <td><?php echo htmlspecialchars($saleOrder['createdBy'] ?? 'Unknown'); ?></td>
+                <td><?php echo htmlspecialchars(implode(', ', $saleOrder['products'])); ?></td>
                 <td><?php echo $saleOrder['quantity']; ?></td>
                 <td><?php echo number_format($saleOrder['total'], 2); ?> XAF</td>
                 <td><?php echo number_format($saleOrder['amountPaid'], 2); ?> XAF</td>
@@ -379,7 +383,7 @@ $orders = $pdo->query("
             </tr>
             <?php endforeach; ?>
             <?php if (empty($saleOrders)): ?>
-            <tr><td colspan="9" style="text-align: center; color: #666;">No sales recorded</td></tr>
+            <tr><td colspan="10" style="text-align: center; color: #666;">No sales recorded</td></tr>
             <?php endif; ?>
         </tbody>
     </table>

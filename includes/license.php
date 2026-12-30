@@ -134,7 +134,8 @@ function getSoftwareLicenseStatus(PDO $pdo): array
 function requireActiveSoftwareLicense(PDO $pdo): void
 {
     $scriptPath = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
-    if (preg_match('~/admin/license\.php$~', $scriptPath) || getSoftwareLicenseStatus($pdo)['active']) {
+    if (preg_match('~/(?:admin/license|tools/issue_license)\.php$~', $scriptPath) ||
+        getSoftwareLicenseStatus($pdo)['active']) {
         return;
     }
 

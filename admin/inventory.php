@@ -1,6 +1,6 @@
 <?php
 require_once '../includes/auth.php';
-requireRole(['admin', 'production_manager']);
+requireRole(['admin', 'production_manager', 'sales_agent']);
 require_once '../includes/db_connect.php';
 
 $pageTitle = 'Inventory Management';

@@ -5,8 +5,11 @@ $db = branch_db();
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/../includes/company_helper.php';
 require_once __DIR__ . '/../includes/db_connect.php';
+require_once __DIR__ . '/../includes/sales_payment_schema.php';
 use Dompdf\Dompdf;
 use Dompdf\Options;
+
+ensureSalesPaymentSchema($db);
 
 $saleId = filter_var($_GET['sale_id'] ?? null, FILTER_VALIDATE_INT);
 if (!$saleId || $saleId < 1) { http_response_code(400); exit('Invalid sale ID.'); }
@@ -21,11 +24,14 @@ $items = $stmt->fetchAll();
 if (!$items) { http_response_code(404); exit('Sale not found.'); }
 $escape = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 $branchName = $_SESSION['branch_name'] ?? 'Branch';
-$total = 0.0; $paid = 0.0;
-foreach ($items as $item) { $total += (int)$item['quantity']*(float)$item['sale_price']; $paid += (float)$item['amount_paid']; }
-$owed = max(0,$total-$paid);
-$debts = 0.0;
-foreach ($items as $item) { $debts += (float)($item['debts'] ?? 0); }
+$total = 0.0; $paid = 0.0; $discount = 0.0; $debts = 0.0;
+foreach ($items as $item) {
+    $total += (int)$item['quantity']*(float)$item['sale_price'];
+    $paid += (float)$item['amount_paid'];
+    $discount += (float)($item['discount'] ?? 0);
+    $debts += (float)($item['debts'] ?? 0);
+}
+$owed = max(0, $total + $debts - $paid - $discount);
 $isPreview = isset($_GET['preview']) && $_GET['preview'] === '1';
 $company = getCompanyInfo($pdo);
 $logoPath = getCompanyLogoPath($company);
@@ -51,7 +57,7 @@ ob_start();
 <tr><td><span class="label">CREDIT AMOUNT</span><span class="value"><?php echo number_format($owed,2); ?></span></td><td><span class="label">CASH AMOUNT</span><span class="value"><?php echo number_format($paid,2); ?></span></td><td><span class="label">OLD DEBT</span><span class="value"><?php echo number_format($debts,2); ?></span></td></tr>
 <tr><td><span class="label">INVOICE NUMBER</span><span class="value"><?php echo str_pad((string)$orderId,6,'0',STR_PAD_LEFT);?></span></td><td colspan="2"><span class="label">PAYMENT DATE</span><span class="value"><?php echo $escape($items[0]['sale_date']);?></span></td></tr>
 </table>
-<div class="customer"><strong>CUSTOMER:</strong> <?php echo $escape($items[0]['customer_name']);?> &nbsp; <strong>BRANCH:</strong> <?php echo $escape($branchName);?></div>
+<div class="customer"><strong>CUSTOMER:</strong> <?php echo $escape($items[0]['customer_name']);?> &nbsp; <strong>CREATED BY:</strong> <?php echo $escape($items[0]['created_by_name'] ?? 'Unknown');?> &nbsp; <strong>BRANCH:</strong> <?php echo $escape($branchName);?></div>
 <table class="items"><thead><tr><th>Quantity Ordered</th><th>Quantity Received</th><th>Description</th><th>Unit Price</th><th>Total Price</th></tr></thead><tbody>
 <?php foreach($items as$item): ?><tr><td><?php echo (int)$item['quantity']; ?></td><td><?php echo number_format((float)($item['qty_received']??0),2); ?></td><td><?php echo $escape($item['product_name']); ?></td><td><?php echo number_format((float)$item['sale_price'],2); ?></td><td><?php echo number_format((int)$item['quantity']*(float)$item['sale_price'],2); ?></td></tr><?php endforeach; ?>
 </tbody></table>

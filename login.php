@@ -17,6 +17,8 @@ if (isLoggedIn()) {
         header('Location: admin/choose_application.php');
     } elseif (hasRole('admin')) {
         header('Location: admin/dashboard.php');
+    } elseif (hasRole('sales_agent')) {
+        header('Location: worker/sales.php');
     } elseif (hasRole('worker')) {
         header('Location: worker/dashboard.php');
     } elseif (hasRole('production_manager')) {
@@ -42,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['resend_otp'])) {
     $userId = $_SESSION['otp_user_id'] ?? 0;
     if ($userId > 0) {
         require_once 'includes/db_connect.php';
-        $userStmt = $pdo->prepare("SELECT username, email FROM users WHERE id = ?");
+        $userStmt = $pdo->prepare("SELECT username, email FROM users WHERE id = ? AND status = 'active'");
         $userStmt->execute([$userId]);
         $user = $userStmt->fetch();
         if ($user) {
@@ -61,6 +63,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['resend_otp'])) {
             } else {
                 $loginError = 'Failed to resend OTP. Please try again.';
             }
+        } else {
+            unset($_SESSION['otp_user_id'], $_SESSION['otp_created_at']);
+            $loginError = 'Invalid username or password';
         }
     }
 }
@@ -71,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['verify_otp'])) {
     $userId = $_SESSION['otp_user_id'] ?? 0;
 
     require_once 'includes/db_connect.php';
-    $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ? AND otp_code = ? AND otp_expiry > UTC_TIMESTAMP()");
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ? AND status = 'active' AND otp_code = ? AND otp_expiry > UTC_TIMESTAMP()");
     $stmt->execute([$userId, $otp]);
     $user = $stmt->fetch();
 
@@ -90,6 +95,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['verify_otp'])) {
             header('Location: admin/choose_application.php');
         } elseif (isAdminRole($user['role'])) {
             header('Location: admin/dashboard.php');
+        } elseif ($user['role'] === 'sales_agent') {
+            header('Location: worker/sales.php');
         } elseif ($user['role'] === 'worker') {
             header('Location: worker/dashboard.php');
         } elseif ($user['role'] === 'production_manager') {
@@ -114,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
     $password = $_POST['password'] ?? '';
 
     require_once 'includes/db_connect.php';
-    $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ?");
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ? AND status = 'active'");
     $stmt->execute([$username]);
     $user = $stmt->fetch();
 

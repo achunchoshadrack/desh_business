@@ -2,6 +2,10 @@
 require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
+require_once '../includes/production_schema.php';
+ensureProductionCreatorColumn($pdo);
 require_once '../includes/company_helper.php';
 $company = getCompanyInfo($pdo);
 
@@ -15,7 +19,7 @@ $currentMonth = date("Y-m");
 $ds = $pdo->prepare("SELECT COALESCE(SUM(amount_paid),0) r FROM sales WHERE DATE_FORMAT(sale_date,\"%Y-%m\")=?");
 $ds->execute([$currentMonth]); $directSalesRevenue = $ds->fetch()["r"] ?? 0;
 $totalRevenue = $directSalesRevenue;
-$outstandingSalesDebt = $pdo->query("SELECT COALESCE(SUM(GREATEST(quantity*sale_price-COALESCE(amount_paid,0),0)),0) FROM sales")->fetchColumn();
+$outstandingSalesDebt = $pdo->query("SELECT COALESCE(SUM(GREATEST(quantity*sale_price+COALESCE(debts,0)-COALESCE(amount_paid,0)-COALESCE(discount,0),0)),0) FROM sales")->fetchColumn();
 $ps = $pdo->prepare("SELECT COALESCE(SUM(quantity*purchase_price),0) c FROM purchases WHERE DATE_FORMAT(purchase_date,\"%Y-%m\")=?");
 $ps->execute([$currentMonth]); $purchaseCosts = $ps->fetch()["c"] ?? 0;
 $pm = $pdo->prepare("SELECT COALESCE(SUM(amount),0) p FROM payments WHERE DATE_FORMAT(payment_date,\"%Y-%m\")=? AND (description IS NULL OR description NOT LIKE \"Payment approved%\")");
@@ -80,11 +84,12 @@ $recentSales = $pdo->query("
   SELECT COALESCE(s.sale_order_id, s.id) AS sale_order_id,
        MAX(s.sale_date) AS sale_date,
        u.username AS customer_name,
+       MAX(s.created_by_name) AS created_by_name,
        GROUP_CONCAT(p.name ORDER BY s.id SEPARATOR ', ') AS products,
        SUM(s.quantity) AS quantity,
        SUM(s.quantity * s.sale_price) AS total,
        SUM(COALESCE(s.amount_paid, 0)) AS amount_paid,
-       SUM(GREATEST(s.quantity * s.sale_price - COALESCE(s.amount_paid, 0), 0)) AS amount_owed,
+       SUM(GREATEST(s.quantity * s.sale_price + COALESCE(s.debts, 0) - COALESCE(s.amount_paid, 0) - COALESCE(s.discount, 0), 0)) AS amount_owed,
        MAX(s.id) AS latest_sale_id
     FROM sales s
     JOIN products p ON s.product_id = p.id
@@ -95,7 +100,20 @@ $recentSales = $pdo->query("
 ")->fetchAll();
 $recentOrders=$pdo->query("SELECT o.id,u.username,o.total_amount,o.status,o.order_date FROM orders o JOIN users u ON o.customer_id=u.id ORDER BY o.order_date DESC LIMIT 5")->fetchAll();
 $lowStockProducts=$pdo->query("SELECT name,stock_quantity FROM products WHERE stock_quantity<10 ORDER BY stock_quantity ASC LIMIT 5")->fetchAll();
-$finishedProductsReady=$pdo->query("SELECT p.name,p.stock_quantity,p.price,MAX(pr.production_date) as last_produced FROM products p JOIN production pr ON p.id=pr.product_id WHERE p.stock_quantity>0 GROUP BY p.id,p.name,p.stock_quantity,p.price ORDER BY MAX(pr.production_date) DESC LIMIT 5")->fetchAll();
+$finishedProductsReady=$pdo->query("
+  SELECT p.name,p.stock_quantity,p.price,pr.production_date AS last_produced,pr.created_by_name
+  FROM products p
+  JOIN production pr ON pr.product_id=p.id
+  WHERE p.stock_quantity>0
+    AND NOT EXISTS (
+      SELECT 1 FROM production newer
+      WHERE newer.product_id=pr.product_id
+        AND (newer.production_date>pr.production_date
+          OR (newer.production_date=pr.production_date AND newer.id>pr.id))
+    )
+  ORDER BY pr.production_date DESC,pr.id DESC
+  LIMIT 5
+")->fetchAll();
 ?>
 <?php include "../includes/header.php"; ?>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -146,9 +164,9 @@ $finishedProductsReady=$pdo->query("SELECT p.name,p.stock_quantity,p.price,MAX(p
   <div class="card"><h3>Recent Orders</h3><div class="table-responsive"><table class="table"><thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>
 <?php foreach($recentOrders as $o): ?><tr><td><?php echo $o["id"]; ?></td><td><?php echo htmlspecialchars($o["username"]); ?></td><td><?php echo number_format((float)($o["total_amount"]??0),2); ?> XAF</td><td><?php echo ucfirst($o["status"]); ?></td><td><?php echo date("Y-m-d",strtotime($o["order_date"])); ?></td></tr><?php endforeach; ?>
 </tbody></table></div><a href="sales.php" class="btn btn-secondary" style="margin-top:10px;">View All</a></div>
-  <div class="card" style="grid-column:span 2;"><h3>Recent Sales</h3><div class="table-responsive"><table class="table"><thead><tr><th>Order #</th><th>Date</th><th>Customer</th><th>Products</th><th>Qty</th><th>Order Total</th><th>Amount Paid</th><th>Amount Owed</th></tr></thead><tbody>
-<?php foreach($recentSales as $s): ?><tr><td><?php echo (int)$s["sale_order_id"]; ?></td><td><?php echo date("Y-m-d",strtotime($s["sale_date"])); ?></td><td><?php echo htmlspecialchars($s["customer_name"]); ?></td><td><?php echo htmlspecialchars($s["products"]); ?></td><td><?php echo $s["quantity"]; ?></td><td><?php echo number_format((float)$s["total"],2); ?> XAF</td><td><?php echo number_format((float)$s["amount_paid"],2); ?> XAF</td><td><?php echo number_format((float)$s["amount_owed"],2); ?> XAF</td></tr><?php endforeach; ?>
-<?php if(empty($recentSales)): ?><tr><td colspan="8" style="text-align:center;color:#666;">No sales recorded</td></tr><?php endif; ?>
+  <div class="card" style="grid-column:span 2;"><h3>Recent Sales</h3><div class="table-responsive"><table class="table"><thead><tr><th>Order #</th><th>Date</th><th>Customer</th><th>Created By</th><th>Products</th><th>Qty</th><th>Order Total</th><th>Amount Paid</th><th>Amount Owed</th></tr></thead><tbody>
+<?php foreach($recentSales as $s): ?><tr><td><?php echo (int)$s["sale_order_id"]; ?></td><td><?php echo date("Y-m-d",strtotime($s["sale_date"])); ?></td><td><?php echo htmlspecialchars($s["customer_name"]); ?></td><td><?php echo htmlspecialchars($s["created_by_name"] ?? "Unknown"); ?></td><td><?php echo htmlspecialchars($s["products"]); ?></td><td><?php echo $s["quantity"]; ?></td><td><?php echo number_format((float)$s["total"],2); ?> XAF</td><td><?php echo number_format((float)$s["amount_paid"],2); ?> XAF</td><td><?php echo number_format((float)$s["amount_owed"],2); ?> XAF</td></tr><?php endforeach; ?>
+<?php if(empty($recentSales)): ?><tr><td colspan="9" style="text-align:center;color:#666;">No sales recorded</td></tr><?php endif; ?>
 </tbody></table></div><a href="sales.php" class="btn btn-primary" style="margin-top:10px;">View All Sales</a></div>
 <div class="card"><h3>Available Stock</h3><div class="table-responsive"><table class="table"><thead><tr><th>Product</th><th>Stock</th></tr></thead><tbody>
 <?php $allStock=$pdo->query("SELECT name,stock_quantity FROM products WHERE stock_quantity>0 ORDER BY name")->fetchAll(); foreach($allStock as $p): $c=$p['stock_quantity']<=10?'red':'blue'; ?><tr><td style="color:<?php echo $c; ?>;"><?php echo htmlspecialchars($p["name"]); ?></td><td style="color:<?php echo $c; ?>;"><?php echo $p["stock_quantity"]; ?></td></tr><?php endforeach; ?>
@@ -156,9 +174,9 @@ $finishedProductsReady=$pdo->query("SELECT p.name,p.stock_quantity,p.price,MAX(p
 <div class="card"><h3>Low Stock Alert</h3><div class="table-responsive"><table class="table"><thead><tr><th>Product</th><th>Stock</th></tr></thead><tbody>
 <?php foreach($lowStockProducts as $p): ?><tr><td style="color:red;"><?php echo htmlspecialchars($p["name"]); ?></td><td style="color:red;"><?php echo $p["stock_quantity"]; ?></td></tr><?php endforeach; ?>
 </tbody></table></div></div>
-  <div class="card"><h3>Finished Products Ready</h3><p>Recently produced items available for transfer</p><div class="table-responsive"><table class="table"><thead><tr><th>Product</th><th>Stock</th><th>Price</th><th>Last Produced</th></tr></thead><tbody>
-<?php foreach($finishedProductsReady as $fp): ?><tr><td><?php echo htmlspecialchars($fp["name"]); ?></td><td><?php echo $fp["stock_quantity"]; ?></td><td><?php echo number_format((float)($fp["price"]??0),2); ?> XAF</td><td><?php echo date("Y-m-d",strtotime($fp["last_produced"])); ?></td></tr><?php endforeach; ?>
-<?php if(empty($finishedProductsReady)): ?><tr><td colspan="4" style="text-align:center;color:#666;">No finished products ready yet</td></tr><?php endif; ?>
+  <div class="card"><h3>Finished Products Ready</h3><p>Recently produced items available for transfer</p><div class="table-responsive"><table class="table"><thead><tr><th>Product</th><th>Stock</th><th>Price</th><th>Last Produced</th><th>Produced By</th></tr></thead><tbody>
+<?php foreach($finishedProductsReady as $fp): ?><tr><td><?php echo htmlspecialchars($fp["name"]); ?></td><td><?php echo $fp["stock_quantity"]; ?></td><td><?php echo number_format((float)($fp["price"]??0),2); ?> XAF</td><td><?php echo date("Y-m-d",strtotime($fp["last_produced"])); ?></td><td><?php echo htmlspecialchars($fp["created_by_name"] ?? "Unknown"); ?></td></tr><?php endforeach; ?>
+<?php if(empty($finishedProductsReady)): ?><tr><td colspan="5" style="text-align:center;color:#666;">No finished products ready yet</td></tr><?php endif; ?>
 </tbody></table></div></div>
 </div>
 <script>

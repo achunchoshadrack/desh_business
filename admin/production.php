@@ -4,8 +4,11 @@ requireRole(['admin', 'production_manager']);
 require_once '../includes/db_connect.php';
 require_once '../includes/inventory_helper.php';
 require_once '../includes/action_audit.php';
+require_once '../includes/production_schema.php';
+ensureProductionCreatorColumn($pdo);
 
 $pageTitle = 'Production Management';
+$user = getCurrentUser();
 
 $message = '';
 $error = '';
@@ -22,8 +25,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_production']))
         $pdo->beginTransaction();
         try {
             // Insert production record
-            $stmt = $pdo->prepare("INSERT INTO production (product_id, materials_used, quantity_produced, production_date) VALUES (?, ?, ?, ?)");
-            $stmt->execute([$product_id, json_encode([]), $quantity_produced, $production_date]);
+            $stmt = $pdo->prepare("INSERT INTO production (product_id, materials_used, quantity_produced, production_date, created_by_name) VALUES (?, ?, ?, ?, ?)");
+            $stmt->execute([$product_id, json_encode([]), $quantity_produced, $production_date, $user['username']]);
             $production_id = $pdo->lastInsertId();
 
             // Process materials and deduct from inventory
@@ -198,6 +201,7 @@ $recentProduction = $pdo->query("SELECT COUNT(*) FROM production WHERE productio
                 <th>ID</th>
                 <th>Product</th>
                 <th>Quantity</th>
+                <th>Produced By</th>
                 <th>Materials Used</th>
                 <th>Date</th>
                 <th>Actions</th>
@@ -209,6 +213,7 @@ $recentProduction = $pdo->query("SELECT COUNT(*) FROM production WHERE productio
                 <td><?php echo $production['id']; ?></td>
                 <td><?php echo htmlspecialchars($production['product_name']); ?></td>
                 <td><?php echo $production['quantity_produced']; ?></td>
+                <td><?php echo htmlspecialchars($production['created_by_name'] ?? 'Unknown'); ?></td>
                 <td>
                     <?php
                     $materials = $productionMaterials[$production['id']] ?? [];

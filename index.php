@@ -10,6 +10,8 @@ if (isLoggedIn()) {
     // Redirect based on role
     if (hasRole('admin')) {
         header('Location: admin/dashboard.php');
+    } elseif (hasRole('sales_agent')) {
+        header('Location: worker/sales.php');
     } elseif (hasRole('production_manager')) {
         header('Location: production_manager/dashboard.php');
     } elseif (hasRole('worker')) {

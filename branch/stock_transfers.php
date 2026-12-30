@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
-branch_require_roles(['central_admin', 'branch_boss', 'branch_admin']);
+branch_require_roles(['central_admin', 'branch_boss', 'branch_admin', 'sales_agent']);
 
 $sourceDb = branch_db();
 $pdo->exec("
@@ -13,11 +13,16 @@ $pdo->exec("
         destination_id INT UNSIGNED NULL,
         destination_name VARCHAR(150) NOT NULL,
         product_name VARCHAR(100) NOT NULL,
+        description TEXT NULL,
         quantity INT NOT NULL,
         transferred_by INT NULL,
+        transferred_by_name VARCHAR(255) NULL,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB
 ");
+$transferColumns = $pdo->query('SHOW COLUMNS FROM stock_transfers')->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('description', $transferColumns, true)) $pdo->exec('ALTER TABLE stock_transfers ADD COLUMN description TEXT NULL AFTER product_name');
+if (!in_array('transferred_by_name', $transferColumns, true)) $pdo->exec('ALTER TABLE stock_transfers ADD COLUMN transferred_by_name VARCHAR(255) NULL AFTER transferred_by');
 
 $sourceBranchId = (int)($_SESSION['branch_id'] ?? 0);
 $sourceBranchName = (string)($_SESSION['branch_name'] ?? 'Branch');
@@ -64,6 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_stock'])) {
     } else {
         $productId = filter_var($_POST['product_id'] ?? null, FILTER_VALIDATE_INT);
         $quantity = filter_var($_POST['quantity'] ?? null, FILTER_VALIDATE_INT);
+        $description = trim((string)($_POST['description'] ?? ''));
         $destination = (string)($_POST['destination'] ?? '');
         $destinationBranch = null;
         if (str_starts_with($destination, 'branch:')) {
@@ -75,8 +81,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_stock'])) {
                 }
             }
         }
-        if (!$productId || !$quantity || $quantity < 1 || ($destination !== 'main_office' && !$destinationBranch)) {
-            $error = 'Select a product, valid quantity and destination.';
+        if (!$productId || !$quantity || $quantity < 1 || $description === '' || ($destination !== 'main_office' && !$destinationBranch)) {
+            $error = 'Select a product, enter a valid quantity and destination, and provide a description.';
         } else {
             $destinationDb = null;
             try {
@@ -112,8 +118,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_stock'])) {
                     branch_insert_missing_product($destinationDb, $sourceProduct, $quantity);
                 }
 
-                $log = $pdo->prepare("INSERT INTO stock_transfers (source_type, source_id, source_name, destination_type, destination_id, destination_name, product_name, quantity, transferred_by) VALUES ('branch', ?, ?, ?, ?, ?, ?, ?, ?)");
-                $log->execute([$sourceBranchId, $sourceBranchName, $destinationType, $destinationId, $destinationName, $sourceProduct['name'], $quantity, $_SESSION['branch_user_id'] ?? null]);
+                $log = $pdo->prepare("INSERT INTO stock_transfers (source_type, source_id, source_name, destination_type, destination_id, destination_name, product_name, description, quantity, transferred_by, transferred_by_name) VALUES ('branch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                $log->execute([$sourceBranchId, $sourceBranchName, $destinationType, $destinationId, $destinationName, $sourceProduct['name'], $description, $quantity, $_SESSION['branch_user_id'] ?? null, $_SESSION['branch_username'] ?? $_SESSION['username'] ?? 'Unknown']);
 
                 if ($destination !== 'main_office' && $destinationDb->inTransaction()) $destinationDb->commit();
                 $pdo->commit();
@@ -146,14 +152,15 @@ branch_page_header('Stock Transfers');
         <div class="form-group"><label>Product</label><select name="product_id" required><option value="">Select product</option><?php foreach ($sourceProducts as $product): ?><option value="<?= (int)$product['id'] ?>"><?= branch_h($product['name']) ?> (Available: <?= (int)$product['stock_quantity'] ?>)</option><?php endforeach; ?></select></div>
         <div class="form-group"><label>Destination</label><select name="destination" required><option value="">Select destination</option><option value="main_office">Main Office</option><?php foreach ($otherBranches as $branch): ?><option value="branch:<?= (int)$branch['id'] ?>"><?= branch_h($branch['branch_name']) ?></option><?php endforeach; ?></select></div>
         <div class="form-group"><label>Quantity</label><input type="number" name="quantity" min="1" required></div>
+        <div class="form-group"><label>Description</label><textarea name="description" rows="3" required></textarea></div>
         <button type="submit" name="send_stock" class="btn btn-primary">Send Stock</button>
     </form>
 </div>
 <div class="card" style="margin-top:20px">
     <h3>Recent Branch Transfers</h3>
-    <table class="table"><thead><tr><th>Date</th><th>From</th><th>To</th><th>Product</th><th>Quantity</th></tr></thead><tbody>
-    <?php foreach ($transfers as $transfer): ?><tr><td><?= branch_h($transfer['created_at']) ?></td><td><?= branch_h($transfer['source_name']) ?></td><td><?= branch_h($transfer['destination_name']) ?></td><td><?= branch_h($transfer['product_name']) ?></td><td><?= (int)$transfer['quantity'] ?></td></tr><?php endforeach; ?>
-    <?php if (!$transfers): ?><tr><td colspan="5">No stock transfers recorded.</td></tr><?php endif; ?>
+    <table class="table"><thead><tr><th>Date</th><th>From</th><th>To</th><th>Product</th><th>Description</th><th>Quantity</th><th>Transferred By</th></tr></thead><tbody>
+    <?php foreach ($transfers as $transfer): ?><tr><td><?= branch_h($transfer['created_at']) ?></td><td><?= branch_h($transfer['source_name']) ?></td><td><?= branch_h($transfer['destination_name']) ?></td><td><?= branch_h($transfer['product_name']) ?></td><td><?= branch_h($transfer['description'] ?? '') ?></td><td><?= (int)$transfer['quantity'] ?></td><td><?= branch_h($transfer['transferred_by_name'] ?? 'Unknown') ?></td></tr><?php endforeach; ?>
+    <?php if (!$transfers): ?><tr><td colspan="7">No stock transfers recorded.</td></tr><?php endif; ?>
     </tbody></table>
 </div>
 <?php branch_page_footer(); ?>

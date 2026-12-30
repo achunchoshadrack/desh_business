@@ -3,6 +3,8 @@ require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
 require_once '../includes/company_helper.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
 
 $paymentId = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
 if (!$paymentId || $paymentId < 1) {

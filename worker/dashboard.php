@@ -5,11 +5,11 @@ require_once '../includes/db_connect.php';
 require_once '../includes/company_helper.php';
 require_once '../includes/customer_account_helper.php';
 require_once '../includes/action_audit.php';
+require_once '../includes/sales_payment_schema.php';
+require_once '../includes/expense_schema.php';
 ensureCustomerEmailIsOptional($pdo);
-$salesDebtsColumn = $pdo->query("SHOW COLUMNS FROM sales LIKE 'debts'")->fetch();
-if (!$salesDebtsColumn) {
-    $pdo->exec('ALTER TABLE sales ADD COLUMN debts DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER amount_paid');
-}
+ensureSalesPaymentSchema($pdo);
+ensureExpenseSchema($pdo);
 $company = getCompanyInfo($pdo);
 
 $pageTitle = ($company['company_name'] ?: 'Worker') . ' Dashboard';
@@ -49,13 +49,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approve_payment'])) {
             // Create sales records for each order item
             $saleOrderId = null;
             foreach ($orderItems as $item) {
-                $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, payment_status, amount_paid, delivery_status, due_date) VALUES (?, ?, ?, ?, CURDATE(), 'paid', ?, 'pending', DATE_ADD(CURDATE(), INTERVAL 30 DAY))");
+                $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, payment_status, amount_paid, delivery_status, due_date, created_by_name) VALUES (?, ?, ?, ?, CURDATE(), 'paid', ?, 'pending', DATE_ADD(CURDATE(), INTERVAL 30 DAY), ?)");
                 $stmt->execute([
                     $order['customer_id'],
                     $item['product_id'],
                     $item['quantity'],
                     $item['price'],
-                    $item['quantity'] * $item['price'] // amount_paid = full amount since payment is approved
+                    $item['quantity'] * $item['price'], // amount_paid = full amount since payment is approved
+                    $user['username']
                 ]);
 
                 $sale_id = $pdo->lastInsertId();
@@ -165,19 +166,20 @@ $error = '';
 // Handle worker expense addition
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_worker_expense'])) {
     $description = trim($_POST['expense_description']);
+    $paidTo = trim($_POST['expense_paid_to'] ?? '');
     $amount = floatval($_POST['expense_amount']);
     $category = trim($_POST['expense_category']);
     $expense_date = $_POST['expense_date'];
 
-    if ($description && $amount > 0 && $category && $expense_date) {
-        $stmt = $pdo->prepare("INSERT INTO expenses (description, amount, category, expense_date, created_by) VALUES (?, ?, ?, ?, ?)");
-        if ($stmt->execute([$description, $amount, $category, $expense_date, $_SESSION['user_id']])) {
+    if ($description && $paidTo && $amount > 0 && $category && $expense_date) {
+        $stmt = $pdo->prepare("INSERT INTO expenses (description, amount, category, expense_date, created_by, paid_to) VALUES (?, ?, ?, ?, ?, ?)");
+        if ($stmt->execute([$description, $amount, $category, $expense_date, $_SESSION['user_id'], $paidTo])) {
             $message = 'Expense added successfully!';
         } else {
             $error = 'Failed to add expense.';
         }
     } else {
-        $error = 'Please fill in all fields with valid data.';
+        $error = 'Please fill in all fields with valid data, including the receiver name.';
     }
 }
 
@@ -257,13 +259,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_sale'])) {
 
             $newTotal = $new_quantity * $new_price;
             $amountPaid = (float) $new_amount_paid;
-            if ($amountPaid > $newTotal) {
-                throw new Exception('The new sale total cannot be less than the amount already paid.');
+            $discount = (float) ($sale['discount'] ?? 0);
+            $debts = (float) ($sale['debts'] ?? 0);
+            if ($amountPaid + $discount > $newTotal + $debts) {
+                throw new Exception('Amount paid plus Discount cannot exceed Debts plus the new sale total.');
             }
 
             $qtyReceived = (int) $new_qty_received;
             $qtyNotReceived = $new_quantity - $qtyReceived;
-            $amountOwed = $newTotal - $amountPaid;
+            $amountOwed = max(0, $newTotal + $debts - $amountPaid - $discount);
             $paymentStatus = $amountOwed <= 0.009 ? 'paid' : ($amountPaid > 0 ? 'partial' : 'pending');
             $deliveryStatus = $qtyNotReceived === 0 ? 'delivered' : 'pending';
 
@@ -389,7 +393,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                     $total_amount = $item['quantity'] * $item['price'];
                     
                     // Insert sale with payment tracking fields
-                    $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, qty_received, qty_not_received, amount_paid, debts, amount_owed, payment_status, delivery_status, due_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(?, INTERVAL 30 DAY))");
+                    $stmt = $pdo->prepare("INSERT INTO sales (customer_id, product_id, quantity, sale_price, sale_date, qty_received, qty_not_received, amount_paid, debts, amount_owed, payment_status, delivery_status, due_date, created_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(?, INTERVAL 30 DAY), ?)");
                     $qr = isset($item['qty_received']) ? intval($item['qty_received']) : 0;
                     $qnr = isset($item['qty_not_received']) ? intval($item['qty_not_received']) : max(0, $item['quantity'] - $qr);
                     $ap = isset($item['amount_paid']) ? floatval($item['amount_paid']) : $total_amount;
@@ -397,7 +401,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_sale'])) {
                     $ao = isset($item['amount_owed']) ? floatval($item['amount_owed']) : max(0, $total_amount - $ap);
                     $ps = $ao <= 0.009 ? 'paid' : ($ap > 0 ? 'partial' : 'pending');
                     $ds = $qnr === 0 ? 'delivered' : 'pending';
-                    $stmt->execute([$customer_id, $item['id'], $item['quantity'], $item['price'], $sale_date, $qr, $qnr, $ap, $debt, $ao, $ps, $ds, $sale_date]);
+                    $stmt->execute([$customer_id, $item['id'], $item['quantity'], $item['price'], $sale_date, $qr, $qnr, $ap, $debt, $ao, $ps, $ds, $sale_date, $user['username']]);
                     
                     $sale_id = $pdo->lastInsertId();
                     if ($saleOrderId === null) {
@@ -454,6 +458,10 @@ foreach ($recentSales as $sale) {
     $orderKey = (int) $sale['sale_order_key'];
     $lineTotal = (float) $sale['quantity'] * (float) $sale['sale_price'];
     $amountPaid = (float) ($sale['amount_paid'] ?? 0);
+    $lineOwed = max(
+        0,
+        $lineTotal + (float) ($sale['debts'] ?? 0) - $amountPaid - (float) ($sale['discount'] ?? 0)
+    );
     $qtyReceived = (int) ($sale['qty_received'] ?? 0);
     if ($qtyReceived === 0 && ($sale['delivery_status'] ?? '') === 'delivered') {
         $qtyReceived = (int) $sale['quantity'];
@@ -464,6 +472,7 @@ foreach ($recentSales as $sale) {
             'id' => $orderKey,
             'date' => $sale['sale_date'],
             'customer' => $sale['customer_name'],
+            'createdBy' => $sale['created_by_name'] ?? null,
             'products' => [],
             'quantity' => 0,
             'total' => 0,
@@ -477,15 +486,10 @@ foreach ($recentSales as $sale) {
     $recentSaleOrders[$orderKey]['quantity'] += (int) $sale['quantity'];
     $recentSaleOrders[$orderKey]['total'] += $lineTotal;
     $recentSaleOrders[$orderKey]['amountPaid'] += $amountPaid;
-    $recentSaleOrders[$orderKey]['amountOwed'] += max(0, $lineTotal - $amountPaid);
+    $recentSaleOrders[$orderKey]['amountOwed'] += $lineOwed;
     $recentSaleOrders[$orderKey]['qtyNotReceived'] += $qtyNotReceived;
-    $recentSaleOrders[$orderKey]['completed'] = $recentSaleOrders[$orderKey]['completed'] && $lineTotal - $amountPaid <= 0.009 && $qtyNotReceived === 0;
+    $recentSaleOrders[$orderKey]['completed'] = $recentSaleOrders[$orderKey]['completed'] && $lineOwed <= 0.009 && $qtyNotReceived === 0;
 }
-foreach ($recentSaleOrders as &$saleOrder) {
-    $saleOrder['products'] = implode(', ', $saleOrder['products']);
-}
-unset($saleOrder);
-
 // Approved orders are also recorded in sales; count collected payments once.
 $salesRevenue = $pdo->query("SELECT COALESCE(SUM(amount_paid), 0) FROM sales")->fetchColumn() ?? 0;
 $totalRevenue = $salesRevenue;
@@ -529,7 +533,7 @@ function updateCustomerDebt($pdo, $customer_id) {
     // Calculate total debt for customer
     $stmt = $pdo->prepare("
         SELECT
-            SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)) as total_debt,
+            SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)) as total_debt,
             MAX(sale_date) as last_sale_date
         FROM sales
         WHERE customer_id = ?
@@ -804,6 +808,11 @@ function updateCustomerDebt($pdo, $customer_id) {
         </div>
 
         <div class="form-group">
+            <label for="expense_paid_to">Paid To (Receiver):</label>
+            <input type="text" id="expense_paid_to" name="expense_paid_to" required placeholder="Enter receiver name">
+        </div>
+
+        <div class="form-group">
             <label for="expense_category">Category:</label>
             <select id="expense_category" name="expense_category" required>
                 <option value="">Select Category</option>
@@ -865,6 +874,7 @@ function updateCustomerDebt($pdo, $customer_id) {
                 <th>Order #</th>
                 <th>Date</th>
                 <th>Customer</th>
+                <th>Created By</th>
                 <th>Products</th>
                 <th>Qty</th>
                 <th>Order Total</th>
@@ -880,7 +890,8 @@ function updateCustomerDebt($pdo, $customer_id) {
                 <td><?php echo (int) $saleOrder['id']; ?></td>
                 <td><?php echo date('Y-m-d', strtotime($saleOrder['date'])); ?></td>
                 <td><?php echo htmlspecialchars($saleOrder['customer']); ?></td>
-                <td><?php echo htmlspecialchars($saleOrder['products']); ?></td>
+                <td><?php echo htmlspecialchars($saleOrder['createdBy'] ?? 'Unknown'); ?></td>
+                <td><?php echo htmlspecialchars(implode(', ', $saleOrder['products'])); ?></td>
                 <td><?php echo $saleOrder['quantity']; ?></td>
                 <td><?php echo number_format($saleOrder['total'], 2); ?> XAF</td>
                 <td><?php echo number_format($saleOrder['amountPaid'], 2); ?> XAF</td>
@@ -893,7 +904,7 @@ function updateCustomerDebt($pdo, $customer_id) {
             </tr>
             <?php endforeach; ?>
             <?php if (empty($recentSaleOrders)): ?>
-            <tr><td colspan="10" style="text-align:center;color:#666;">No sales recorded</td></tr>
+            <tr><td colspan="11" style="text-align:center;color:#666;">No sales recorded</td></tr>
             <?php endif; ?>
         </tbody>
     </table>

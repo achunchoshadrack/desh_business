@@ -43,7 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute(array($username, $hashedPassword, $email, $role));
                 $user_id = $pdo->lastInsertId();
 
-                if (isAdminRole($role) || in_array($role, array('worker', 'production_manager'), true)) {
+                if (isAdminRole($role) || in_array($role, array('worker', 'sales_agent', 'production_manager'), true)) {
                     $salary = isset($_POST['salary']) ? floatval($_POST['salary']) : 0;
                     $position = isset($_POST['position']) ? trim($_POST['position']) : '';
                     
@@ -67,6 +67,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 break;
                             case 'worker':
                                 $position = 'Worker';
+                                break;
+                            case 'sales_agent':
+                                $position = 'Sales Agent';
                                 break;
                             default:
                                 $position = 'Employee';
@@ -127,6 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <select id="role" name="role" required onchange="toggleWorkerFields()">
                         <option value="customer">Customer</option>
                         <option value="worker">Worker</option>
+                        <option value="sales_agent">Sales Agent</option>
                         <option value="production_manager">Production Manager</option>
                         <option value="boss_ceo">BOSS (CEO)</option>
                         <option value="secretary">Secretary</option>
@@ -181,7 +185,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     function toggleWorkerFields() {
         const role = document.getElementById('role').value;
         const workerFields = document.getElementById('workerFields');
-        if (role === 'admin' || role === 'boss_ceo' || role === 'secretary' || role === 'worker' || role === 'production_manager') {
+        if (role === 'admin' || role === 'boss_ceo' || role === 'secretary' || role === 'worker' || role === 'sales_agent' || role === 'production_manager') {
             workerFields.style.display = 'block';
         } else {
             workerFields.style.display = 'none';

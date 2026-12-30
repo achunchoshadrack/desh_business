@@ -386,7 +386,7 @@ foreach ($purchases as $purchase) {
                     </div>
                     <div class="sale-field">
                         <label>Unit Price:</label>
-                        <input type="number" name="prices[]" step="0.01" min="0" required readonly onchange="updateRowTotal(this)">
+                        <input type="number" name="prices[]" step="0.01" min="0" required oninput="updateRowTotal(this)">
                     </div>
                     <div class="sale-field">
                         <label>Row Total:</label>
@@ -655,7 +655,9 @@ function updateRowTotal(element) {
     const totalInput = row.querySelector('.row-total');
 
     const selectedOption = productSelect.options[productSelect.selectedIndex];
-    const price = parseFloat(selectedOption.getAttribute('data-price')) || 0;
+    const price = element === productSelect
+        ? parseFloat(selectedOption.getAttribute('data-price')) || 0
+        : parseFloat(priceInput.value) || 0;
     const quantity = parseInt(quantityInput.value) || 0;
 
     priceInput.value = price;

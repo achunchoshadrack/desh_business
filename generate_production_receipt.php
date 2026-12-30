@@ -2,6 +2,7 @@
 require_once 'includes/auth.php';
 require_once 'includes/db_connect.php';
 require_once 'includes/company_helper.php';
+require_once 'includes/production_schema.php';
 
 // Include Dompdf autoloader
 require_once 'vendor/autoload.php';
@@ -16,6 +17,7 @@ if (!isset($_SESSION['user_id'])) {
     exit;
 }
 requireActiveSoftwareLicense($pdo);
+ensureProductionCreatorColumn($pdo);
 
 if (!isset($_GET['production_id']) || !is_numeric($_GET['production_id'])) {
     die('Invalid production ID');
@@ -120,6 +122,7 @@ $receipt_html = '<!DOCTYPE html>
                 <div class="info-item"><strong>Production ID:</strong> #' . str_pad($production['id'], 6, '0', STR_PAD_LEFT) . '</div>
                 <div class="info-item"><strong>Production Date:</strong> ' . date('d/m/Y', strtotime($production['production_date'])) . '</div>
                 <div class="info-item"><strong>Recorded:</strong> ' . date('d/m/Y H:i', strtotime($production['production_date'])) . '</div>
+                <div class="info-item"><strong>Produced By:</strong> ' . htmlspecialchars($production['created_by_name'] ?? 'Unknown') . '</div>
             </div>
             <div class="info-section">
                 <h4>Finished Product</h4>
@@ -164,11 +167,7 @@ $receipt_html = '<!DOCTYPE html>
         </div>
     </div>
 
-    <?php if ($is_preview): ?>
-    <div class="receipt-preview-actions" style="position:fixed;top:12px;right:12px;z-index:1000;">
-        <button type="button" onclick="window.print()" style="padding:8px 14px;border:0;border-radius:4px;background:#17a2b8;color:#fff;cursor:pointer;">Print Receipt</button>
-    </div>
-    <?php endif; ?>
+' . ($is_preview ? '<div class="receipt-preview-actions" style="position:fixed;top:12px;right:12px;z-index:1000;"><button type="button" onclick="window.print()" style="padding:8px 14px;border:0;border-radius:4px;background:#17a2b8;color:#fff;cursor:pointer;">Print Receipt</button></div>' : '') . '
 </body>
 </html>';
 

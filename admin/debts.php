@@ -1,7 +1,10 @@
 <?php
 require_once '../includes/auth.php';
-requireRole('admin');
+requireRole(['admin', 'sales_agent']);
 require_once '../includes/db_connect.php';
+require_once '../includes/sales_payment_schema.php';
+ensureSalesPaymentSchema($pdo);
+$isSalesAgent = hasRole('sales_agent');
 
 $paymentColumns = $pdo->query('SHOW COLUMNS FROM payments')->fetchAll(PDO::FETCH_COLUMN);
 if (!in_array('validation_status', $paymentColumns, true)) {
@@ -14,16 +17,18 @@ if (!in_array('received_at', $paymentColumns, true)) {
     $pdo->exec('ALTER TABLE payments ADD COLUMN received_at DATETIME NULL');
 }
 
-$purchaseColumns = $pdo->query('SHOW COLUMNS FROM purchases')->fetchAll(PDO::FETCH_COLUMN);
-if (!in_array('purchase_order_id', $purchaseColumns, true)) {
-    $pdo->exec('ALTER TABLE purchases ADD COLUMN purchase_order_id INT NULL AFTER id');
-}
-if (!in_array('qty_received', $purchaseColumns, true)) {
-    $pdo->exec('ALTER TABLE purchases ADD COLUMN qty_received INT NOT NULL DEFAULT 0');
-    $pdo->exec('UPDATE purchases SET qty_received = quantity');
-}
-if (!in_array('amount_paid', $purchaseColumns, true)) {
-    $pdo->exec('ALTER TABLE purchases ADD COLUMN amount_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00');
+if (!$isSalesAgent) {
+    $purchaseColumns = $pdo->query('SHOW COLUMNS FROM purchases')->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('purchase_order_id', $purchaseColumns, true)) {
+        $pdo->exec('ALTER TABLE purchases ADD COLUMN purchase_order_id INT NULL AFTER id');
+    }
+    if (!in_array('qty_received', $purchaseColumns, true)) {
+        $pdo->exec('ALTER TABLE purchases ADD COLUMN qty_received INT NOT NULL DEFAULT 0');
+        $pdo->exec('UPDATE purchases SET qty_received = quantity');
+    }
+    if (!in_array('amount_paid', $purchaseColumns, true)) {
+        $pdo->exec('ALTER TABLE purchases ADD COLUMN amount_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00');
+    }
 }
 
 $pageTitle = 'Debt Management';
@@ -48,12 +53,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_payment'])) {
             if ($sale) {
                 $total_amount = $sale['quantity'] * $sale['sale_price'];
                 $current_paid = $sale['amount_paid'] ?? 0;
-                $balance_due = max(0, $total_amount - $current_paid);
+                $discount = (float) ($sale['discount'] ?? 0);
+                $debts = (float) ($sale['debts'] ?? 0);
+                $balance_due = max(0, $total_amount + $debts - $current_paid - $discount);
                 if ($amount > $balance_due) {
                     throw new Exception('Payment cannot exceed the remaining balance.');
                 }
                 $new_total_paid = $current_paid + $amount;
-                $new_balance_due = max(0, $total_amount - $new_total_paid);
+                $new_balance_due = max(0, $total_amount + $debts - $new_total_paid - $discount);
                 
                 $payment_status = $new_balance_due <= 0.009 ? 'paid' : ($new_total_paid > 0 ? 'partial' : 'pending');
                 
@@ -63,7 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['record_payment'])) {
                 // Update debt management
                 $stmt = $pdo->prepare("
                     SELECT 
-                        SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)) as total_debt
+                        SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)) as total_debt
                     FROM sales 
                     WHERE customer_id = ?
                 ");
@@ -111,7 +118,7 @@ $debtSummary = $pdo->query("
         COALESCE(SUM(customer_debt), 0) as total_outstanding_debt,
         COALESCE(AVG(customer_debt), 0) as average_debt
     FROM (
-        SELECT customer_id, SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)) as customer_debt
+        SELECT customer_id, SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)) as customer_debt
         FROM sales
         GROUP BY customer_id
         HAVING customer_debt > 0
@@ -128,7 +135,7 @@ $debts = $pdo->query("
         u.username as customer_name,
         u.email as customer_email
     FROM (
-        SELECT customer_id, SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid, 0), 0)) as customer_debt
+        SELECT customer_id, SUM(GREATEST(quantity * sale_price + COALESCE(debts, 0) - COALESCE(amount_paid, 0) - COALESCE(discount, 0), 0)) as customer_debt
         FROM sales
         GROUP BY customer_id
         HAVING customer_debt > 0
@@ -146,15 +153,15 @@ $unpaidSales = $pdo->query("
         u.username as customer_name,
         (s.quantity * s.sale_price) as total_amount,
         COALESCE(s.amount_paid, 0) as amount_paid,
-        GREATEST((s.quantity * s.sale_price) - COALESCE(s.amount_paid, 0), 0) as balance_due
+        GREATEST((s.quantity * s.sale_price) + COALESCE(s.debts, 0) - COALESCE(s.amount_paid, 0) - COALESCE(s.discount, 0), 0) as balance_due
     FROM sales s
     JOIN products p ON s.product_id = p.id
     JOIN users u ON s.customer_id = u.id
-    WHERE GREATEST((s.quantity * s.sale_price) - COALESCE(s.amount_paid, 0), 0) > 0
+    WHERE GREATEST((s.quantity * s.sale_price) + COALESCE(s.debts, 0) - COALESCE(s.amount_paid, 0) - COALESCE(s.discount, 0), 0) > 0
     ORDER BY s.sale_date DESC
 ")->fetchAll();
 
-$purchaseDebtSummary = $pdo->query("
+$purchaseDebtSummary = $isSalesAgent ? null : $pdo->query("
     SELECT
         COUNT(*) AS unpaid_purchase_count,
         COALESCE(SUM(purchase_debt), 0) AS total_purchase_debt
@@ -168,7 +175,7 @@ $purchaseDebtSummary = $pdo->query("
     ) AS purchase_debts
 ")->fetch();
 
-$unpaidPurchases = $pdo->query("
+$unpaidPurchases = $isSalesAgent ? [] : $pdo->query("
     SELECT
         unpaid.purchase_number,
         unpaid.purchase_date,
@@ -214,12 +221,14 @@ $unpaidPurchases = $pdo->query("
         <p><strong>Total Outstanding:</strong> <?php echo number_format((float)($debtSummary['total_outstanding_debt'] ?? 0), 2); ?> XAF</p>
         <p><strong>Average Debt:</strong> <?php echo number_format((float)($debtSummary['average_debt'] ?? 0), 2); ?> XAF</p>
     </div>
-    <div class="card">
-        <h3>Supplier Purchase Debt</h3>
-        <p><strong>Unpaid Purchases:</strong> <?php echo (int) ($purchaseDebtSummary['unpaid_purchase_count'] ?? 0); ?></p>
-        <p><strong>Total Owed to Suppliers:</strong> <?php echo number_format((float) ($purchaseDebtSummary['total_purchase_debt'] ?? 0), 2); ?> XAF</p>
-        <a href="purchases.php" class="btn btn-primary">View Purchases</a>
-    </div>
+    <?php if (!$isSalesAgent): ?>
+        <div class="card">
+            <h3>Supplier Purchase Debt</h3>
+            <p><strong>Unpaid Purchases:</strong> <?php echo (int) ($purchaseDebtSummary['unpaid_purchase_count'] ?? 0); ?></p>
+            <p><strong>Total Owed to Suppliers:</strong> <?php echo number_format((float) ($purchaseDebtSummary['total_purchase_debt'] ?? 0), 2); ?> XAF</p>
+            <a href="purchases.php" class="btn btn-primary">View Purchases</a>
+        </div>
+    <?php endif; ?>
 </div>
 
 <!-- Customer Debts -->
@@ -233,13 +242,15 @@ $unpaidPurchases = $pdo->query("
                 <th>Total Debt</th>
                 <th>Last Payment</th>
                 <th>Status</th>
+                <?php if (!$isSalesAgent): ?>
                 <th>Actions</th>
+                <?php endif; ?>
             </tr>
         </thead>
         <tbody>
             <?php if (empty($debts)): ?>
             <tr>
-                <td colspan="6" style="text-align: center;">No outstanding debts</td>
+                <td colspan="<?php echo $isSalesAgent ? 5 : 6; ?>" style="text-align: center;">No outstanding debts</td>
             </tr>
             <?php else: ?>
             <?php foreach ($debts as $debtor): ?>
@@ -253,9 +264,11 @@ $unpaidPurchases = $pdo->query("
                         <?php echo ucfirst($debtor['status']); ?>
                     </span>
                 </td>
+                <?php if (!$isSalesAgent): ?>
                 <td>
                     <button onclick="viewCustomerSales(<?php echo $debtor['customer_id']; ?>)" class="btn btn-primary" style="font-size: 12px; padding: 4px 8px;">View Sales</button>
                 </td>
+                <?php endif; ?>
             </tr>
             <?php endforeach; ?>
             <?php endif; ?>
@@ -264,6 +277,7 @@ $unpaidPurchases = $pdo->query("
 </div>
 
 <!-- Unpaid Purchases -->
+<?php if (!$isSalesAgent): ?>
 <div class="card">
     <h3>Unpaid Purchases (Company Owes Suppliers)</h3>
     <table class="table">
@@ -299,6 +313,7 @@ $unpaidPurchases = $pdo->query("
         </tbody>
     </table>
 </div>
+<?php endif; ?>
 
 <!-- Unpaid Sales -->
 <div class="card">

@@ -64,7 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_users']) && is
             $user_id = $pdo->lastInsertId();
 
             // For employee roles, create a worker record
-            if (isAdminRole($role) || in_array($role, ['worker', 'production_manager', 'production_sales_delivery_manager', 'cashier'], true)) {
+            if (isAdminRole($role) || in_array($role, ['worker', 'sales_agent', 'production_manager', 'production_sales_delivery_manager', 'cashier'], true)) {
                 if ($salary <= 0) {
                     throw new Exception('Salary is required for this role.');
                 }
@@ -92,6 +92,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_users']) && is
                             break;
                         case 'worker':
                             $position = 'Worker';
+                            break;
+                        case 'sales_agent':
+                            $position = 'Sales Agent';
                             break;
                         default:
                             $position = 'Employee';
@@ -148,7 +151,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_user'])) {
                 $stmt->execute([$username, $email !== '' ? $email : null, $role, $user_id]);
 
                 // Handle worker record
-                if (isAdminRole($role) || in_array($role, ['worker', 'production_manager', 'production_sales_delivery_manager', 'cashier'], true)) {
+                if (isAdminRole($role) || in_array($role, ['worker', 'sales_agent', 'production_manager', 'production_sales_delivery_manager', 'cashier'], true)) {
                     if ($salary <= 0) {
                         throw new Exception('Salary is required for this role.');
                     }
@@ -176,6 +179,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_user'])) {
                                 break;
                             case 'worker':
                                 $position = 'Worker';
+                                break;
+                            case 'sales_agent':
+                                $position = 'Sales Agent';
                                 break;
                             default:
                                 $position = 'Employee';
@@ -214,12 +220,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_user'])) {
     }
 }
 
+// Handle administrator password reset
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_password'])) {
+    $user_id = filter_var($_POST['user_id'] ?? null, FILTER_VALIDATE_INT);
+    $password = $_POST['new_password'] ?? '';
+    $passwordConfirmation = $_POST['confirm_password'] ?? '';
+
+    if (!$user_id || !is_string($password) || strlen($password) < 6) {
+        $error = 'Choose a password with at least 6 characters.';
+    } elseif (!is_string($passwordConfirmation) || $password !== $passwordConfirmation) {
+        $error = 'The password confirmation does not match.';
+    } else {
+        $stmt = $pdo->prepare('UPDATE users SET password = ?, otp_code = NULL, otp_expiry = NULL WHERE id = ?');
+        if ($stmt->execute([password_hash($password, PASSWORD_DEFAULT), $user_id]) && $stmt->rowCount() > 0) {
+            $message = 'Password reset successfully.';
+        } else {
+            $error = 'Unable to reset the password for the selected user.';
+        }
+    }
+}
+
 // Handle user deletion
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_user'])) {
     $user_id = intval($_POST['user_id']);
     $current_user_id = $_SESSION['user_id'];
 
-    if ($user_id !== $current_user_id) { // Prevent deleting own account
+    if ($user_id !== (int)$current_user_id) { // Prevent deleting own account
         $pdo->beginTransaction();
         try {
             $stmt = $pdo->prepare("UPDATE workers SET user_id = NULL WHERE user_id = ?");
@@ -241,13 +267,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_user'])) {
 
 // Handle toggle active/inactive
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_status'])) {
-    $user_id = intval($_POST['user_id']);
-    $new_status = $_POST['new_status'] === 'active' ? 'active' : 'inactive';
-    $stmt = $pdo->prepare("UPDATE users SET status = ? WHERE id = ?");
-    if ($stmt->execute([$new_status, $user_id])) {
-        $message = 'User status updated.';
+    $user_id = filter_var($_POST['user_id'] ?? null, FILTER_VALIDATE_INT);
+    $new_status = ($_POST['new_status'] ?? '') === 'active' ? 'active' : 'inactive';
+    if (!$user_id || $user_id === (int)$_SESSION['user_id']) {
+        $error = 'You cannot change your own account status.';
     } else {
-        $error = 'Failed to update status.';
+        $targetStmt = $pdo->prepare('SELECT role FROM users WHERE id = ?');
+        $targetStmt->execute([$user_id]);
+        $targetUser = $targetStmt->fetch();
+
+        if (!$targetUser) {
+            $error = 'User not found.';
+        } elseif ($targetUser['role'] === 'admin' && ($_SESSION['role'] ?? '') !== 'boss_ceo') {
+            $error = 'Only the BOSS (CEO) can change an administrator account status.';
+        } else {
+            if ($new_status === 'inactive') {
+                $stmt = $pdo->prepare("UPDATE users SET status = 'inactive', otp_code = NULL, otp_expiry = NULL WHERE id = ?");
+            } else {
+                $stmt = $pdo->prepare("UPDATE users SET status = 'active' WHERE id = ?");
+            }
+            if ($stmt->execute([$user_id]) && $stmt->rowCount() > 0) {
+                $message = 'User status updated.';
+            } else {
+                $error = 'Failed to update status.';
+            }
+        }
     }
 }
 
@@ -284,6 +328,7 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
         <p><strong>Production / Sales Delivery Managers:</strong> <?php echo $userStats['production_sales_delivery_manager'] ?? 0; ?></p>
         <p><strong>Cashiers:</strong> <?php echo $userStats['cashier'] ?? 0; ?></p>
         <p><strong>Workers:</strong> <?php echo $userStats['worker'] ?? 0; ?></p>
+        <p><strong>Sales Agents:</strong> <?php echo $userStats['sales_agent'] ?? 0; ?></p>
         <p><strong>Customers:</strong> <?php echo $userStats['customer'] ?? 0; ?></p>
     </div>
 </div>
@@ -324,6 +369,7 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                             <option value="production_sales_delivery_manager">Production / Sales Delivery Manager</option>
                             <option value="cashier">Cashier</option>
                             <option value="worker">Worker</option>
+                            <option value="sales_agent">Sales Agent</option>
                             <option value="customer">Customer</option>
                         </select>
                     </div>
@@ -374,6 +420,7 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                                 <option value="Driver">Driver</option>
                                 <option value="Cleaner">Cleaner</option>
                                 <option value="Worker">Worker</option>
+                                <option value="Sales Agent">Sales Agent</option>
                                 <option value="Assistant">Assistant</option>
                             </select>
                         </div>
@@ -414,6 +461,7 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                 <option value="production_sales_delivery_manager">Production / Sales Delivery Manager</option>
                 <option value="cashier">Cashier</option>
                 <option value="worker">Worker</option>
+                <option value="sales_agent">Sales Agent</option>
                 <option value="customer">Customer</option>
             </select>
         </div>
@@ -441,6 +489,7 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                     <option value="Driver">Driver</option>
                     <option value="Cleaner">Cleaner</option>
                     <option value="Worker">Worker</option>
+                    <option value="Sales Agent">Sales Agent</option>
                     <option value="Assistant">Assistant</option>
                 </select>
             </div>
@@ -456,6 +505,25 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
     </form>
 </div>
 
+<div id="passwordForm" style="display: none;" class="card">
+    <h3>Set / Reset User Password</h3>
+    <p>Changing this password signs out any pending OTP login for this user.</p>
+    <form method="POST" action="">
+        <input type="hidden" id="password_user_id" name="user_id">
+        <p>Account: <strong id="password_username"></strong></p>
+        <div class="form-group">
+            <label for="new_password">New password:</label>
+            <input type="password" id="new_password" name="new_password" required minlength="6" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+            <label for="confirm_password">Confirm new password:</label>
+            <input type="password" id="confirm_password" name="confirm_password" required minlength="6" autocomplete="new-password">
+        </div>
+        <button type="submit" name="reset_password" class="btn btn-primary">Save New Password</button>
+        <button type="button" onclick="cancelPasswordReset()" class="btn btn-secondary">Cancel</button>
+    </form>
+</div>
+
 <!-- Users List -->
 <div class="card">
     <h3>Existing Users</h3>
@@ -466,6 +534,7 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                 <th>Username</th>
                 <th>Email</th>
                 <th>Role</th>
+                <th>Status</th>
                 <th>Position</th>
                 <th>Salary</th>
                 <th>Created</th>
@@ -486,19 +555,24 @@ $userStats = $pdo->query("SELECT role, COUNT(*) as count FROM users GROUP BY rol
                     'production_sales_delivery_manager' => 'Production / Sales Delivery Manager',
                     'cashier' => 'Cashier',
                     'worker' => 'Worker',
+                    'sales_agent' => 'Sales Agent',
                     'customer' => 'Customer',
                 ][$user['role']] ?? $user['role']); ?></td>
+                <td><?php echo htmlspecialchars(ucfirst($user['status'] ?? 'active')); ?></td>
                 <td><?php echo htmlspecialchars($user['position'] ?? 'N/A'); ?></td>
                 <td><?php echo $user['salary'] ? number_format($user['salary'], 2) . ' XAF' : 'N/A'; ?></td>
                 <td><?php echo date('Y-m-d', strtotime($user['created_at'])); ?></td>
                 <td>
-                    <?php if ($user['id'] !== $_SESSION['user_id']): ?>
+                    <button type="button" onclick="showPasswordReset(<?php echo (int)$user['id']; ?>, <?php echo htmlspecialchars(json_encode($user['username']), ENT_QUOTES, 'UTF-8'); ?>)" class="btn btn-secondary" style="font-size: 12px; padding: 4px 8px; margin-right: 5px;">Set / Reset Password</button>
+                    <?php if ((int)$user['id'] !== (int)$_SESSION['user_id']): ?>
                         <button onclick="editUser(<?php echo $user['id']; ?>, '<?php echo addslashes($user['username']); ?>', '<?php echo addslashes($user['email']); ?>', '<?php echo $user['role']; ?>', '<?php echo addslashes($user['position'] ?? ''); ?>', <?php echo $user['salary'] ?? 0; ?>)" class="btn btn-secondary" style="font-size: 12px; padding: 4px 8px; margin-right: 5px;">Edit</button>
-                        <form method="POST" action="" style="display: inline;">
-                            <input type="hidden" name="user_id" value="<?php echo $user['id']; ?>">
-                            <input type="hidden" name="new_status" value="<?php echo ($user['status'] ?? 'active') === 'active' ? 'inactive' : 'active'; ?>">
-                            <button type="submit" name="toggle_status" class="btn btn-secondary" style="font-size: 12px; padding: 4px 8px; margin-right: 5px;"><?php echo ($user['status'] ?? 'active') === 'active' ? 'Deactivate' : 'Activate'; ?></button>
-                        </form>
+                        <?php if ($user['role'] !== 'admin' || ($_SESSION['role'] ?? '') === 'boss_ceo'): ?>
+                            <form method="POST" action="" style="display: inline;">
+                                <input type="hidden" name="user_id" value="<?php echo $user['id']; ?>">
+                                <input type="hidden" name="new_status" value="<?php echo ($user['status'] ?? 'active') === 'active' ? 'inactive' : 'active'; ?>">
+                                <button type="submit" name="toggle_status" class="btn btn-secondary" style="font-size: 12px; padding: 4px 8px; margin-right: 5px;"><?php echo ($user['status'] ?? 'active') === 'active' ? 'Deactivate' : 'Activate'; ?></button>
+                            </form>
+                        <?php endif; ?>
                         <form method="POST" action="" style="display: inline;">
                             <input type="hidden" name="user_id" value="<?php echo $user['id']; ?>">
                             <button type="submit" name="delete_user" class="btn btn-danger" style="font-size: 12px; padding: 4px 8px;" onclick="return confirm('Are you sure you want to delete this user?')">Delete</button>
@@ -600,7 +674,7 @@ function toggleSalaryFields(roleSelect) {
     const positionSelect = row.querySelector('select[name="positions[]"]');
 
     const selectedRole = roleSelect.value;
-    const isEmployeeRole = selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'production_manager' || selectedRole === 'production_sales_delivery_manager' || selectedRole === 'cashier';
+    const isEmployeeRole = selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'sales_agent' || selectedRole === 'production_manager' || selectedRole === 'production_sales_delivery_manager' || selectedRole === 'cashier';
 
     // Show position fields for employee roles; base salary remains visible for every role.
     if (isEmployeeRole) {
@@ -632,6 +706,9 @@ function toggleSalaryFields(roleSelect) {
                 case 'worker':
                     positionSelect.value = 'Worker';
                     break;
+                case 'sales_agent':
+                    positionSelect.value = 'Sales Agent';
+                    break;
             }
         }
     } else {
@@ -661,7 +738,7 @@ function toggleEditSalaryFields() {
     const selectedRole = roleSelect.value;
 
     // Show salary fields for admin, worker, and production_manager roles
-    if (selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'production_manager' || selectedRole === 'production_sales_delivery_manager' || selectedRole === 'cashier') {
+    if (selectedRole === 'admin' || selectedRole === 'boss_ceo' || selectedRole === 'secretary' || selectedRole === 'worker' || selectedRole === 'sales_agent' || selectedRole === 'production_manager' || selectedRole === 'production_sales_delivery_manager' || selectedRole === 'cashier') {
         salaryFields.style.display = 'block';
         salaryInput.required = true;
         positionInput.required = false; // Position is optional, will use defaults
@@ -687,6 +764,9 @@ function toggleEditSalaryFields() {
                 case 'worker':
                     positionInput.value = 'Worker';
                     break;
+                case 'sales_agent':
+                    positionInput.value = 'Sales Agent';
+                    break;
                 case 'cashier':
                     positionInput.value = 'Cashier';
                     break;
@@ -703,6 +783,7 @@ function toggleEditSalaryFields() {
 }
 
 function editUser(id, username, email, role, position, salary) {
+    document.getElementById('passwordForm').style.display = 'none';
     document.getElementById('edit_user_id').value = id;
     document.getElementById('edit_username').value = username;
     document.getElementById('edit_email').value = email;
@@ -716,6 +797,20 @@ function editUser(id, username, email, role, position, salary) {
 
     document.getElementById('editForm').style.display = 'block';
     window.scrollTo(0, document.getElementById('editForm').offsetTop);
+}
+
+function showPasswordReset(id, username) {
+    document.getElementById('editForm').style.display = 'none';
+    document.getElementById('password_user_id').value = id;
+    document.getElementById('password_username').textContent = username;
+    document.getElementById('passwordForm').style.display = 'block';
+    document.getElementById('new_password').value = '';
+    document.getElementById('confirm_password').value = '';
+    window.scrollTo(0, document.getElementById('passwordForm').offsetTop);
+}
+
+function cancelPasswordReset() {
+    document.getElementById('passwordForm').style.display = 'none';
 }
 
 function cancelEdit() {

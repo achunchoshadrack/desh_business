@@ -3,6 +3,9 @@ require_once '../includes/auth.php';
 requireRole('admin');
 require_once '../includes/db_connect.php';
 require_once '../includes/action_audit.php';
+require_once '../includes/assets_schema.php';
+ensureAssetsSchema($pdo);
+$assetSchemaColumns = $pdo->query('SHOW COLUMNS FROM assets')->fetchAll(PDO::FETCH_COLUMN);
 
 $pageTitle = 'Asset Management';
 
@@ -25,8 +28,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $notes = trim($_POST['notes']);
 
         if ($name && $asset_type && $acquisition_date && $acquisition_cost > 0) {
-            $stmt = $pdo->prepare("INSERT INTO assets (name, description, asset_type, category, acquisition_date, acquisition_cost, current_value, depreciation_method, useful_life_years, location, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-            if ($stmt->execute([$name, $description, $asset_type, $category, $acquisition_date, $acquisition_cost, $current_value, $depreciation_method, $useful_life_years, $location, $notes])) {
+            $assetValues = array_intersect_key([
+                'name' => $name,
+                'asset_name' => $name,
+                'description' => $description,
+                'asset_type' => $asset_type,
+                'category' => $category,
+                'acquisition_date' => $acquisition_date,
+                'purchase_date' => $acquisition_date,
+                'acquisition_cost' => $acquisition_cost,
+                'purchase_cost' => $acquisition_cost,
+                'current_value' => $current_value,
+                'depreciation_method' => $depreciation_method,
+                'useful_life_years' => $useful_life_years,
+                'location' => $location,
+                'notes' => $notes
+            ], array_flip($assetSchemaColumns));
+            $columns = array_keys($assetValues);
+            $stmt = $pdo->prepare('INSERT INTO assets (`' . implode('`, `', $columns) . '`) VALUES (' . implode(', ', array_fill(0, count($columns), '?')) . ')');
+            if ($stmt->execute(array_values($assetValues))) {
                 recordAction($pdo, 'Added asset', 'asset', (int) $pdo->lastInsertId(), $name);
                 $message = 'Asset added successfully!';
             } else {
@@ -50,8 +70,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $notes = trim($_POST['notes']);
 
         if ($name && $asset_type && $acquisition_date && $acquisition_cost > 0) {
-            $stmt = $pdo->prepare("UPDATE assets SET name = ?, description = ?, asset_type = ?, category = ?, acquisition_date = ?, acquisition_cost = ?, current_value = ?, depreciation_method = ?, useful_life_years = ?, location = ?, notes = ? WHERE id = ?");
-            if ($stmt->execute([$name, $description, $asset_type, $category, $acquisition_date, $acquisition_cost, $current_value, $depreciation_method, $useful_life_years, $location, $notes, $id])) {
+            $assetValues = array_intersect_key([
+                'name' => $name,
+                'asset_name' => $name,
+                'description' => $description,
+                'asset_type' => $asset_type,
+                'category' => $category,
+                'acquisition_date' => $acquisition_date,
+                'purchase_date' => $acquisition_date,
+                'acquisition_cost' => $acquisition_cost,
+                'purchase_cost' => $acquisition_cost,
+                'current_value' => $current_value,
+                'depreciation_method' => $depreciation_method,
+                'useful_life_years' => $useful_life_years,
+                'location' => $location,
+                'notes' => $notes
+            ], array_flip($assetSchemaColumns));
+            $assignments = array_map(static function ($column) { return "`$column` = ?"; }, array_keys($assetValues));
+            $stmt = $pdo->prepare('UPDATE assets SET ' . implode(', ', $assignments) . ' WHERE id = ?');
+            if ($stmt->execute(array_merge(array_values($assetValues), [$id]))) {
                 $message = 'Asset updated successfully!';
             } else {
                 $error = 'Failed to update asset.';

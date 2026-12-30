@@ -35,11 +35,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale_order']))
         $receivedItems = $_POST['qty_received'] ?? [];
         $payments = $_POST['amount_paid'] ?? [];
         $debtsItems = $_POST['debts'] ?? [];
+        $discountItems = $_POST['discounts'] ?? [];
         $saleDate = $_POST['sale_date'] ?? date('Y-m-d');
 
         if (count($saleIds) !== count($quantities) || count($saleIds) !== count($prices) ||
             count($saleIds) !== count($receivedItems) || count($saleIds) !== count($payments) ||
-            count($saleIds) !== count($debtsItems)) {
+            count($saleIds) !== count($debtsItems) || count($saleIds) !== count($discountItems)) {
             $error = 'Invalid sale order update.';
         } else {
             try {
@@ -57,13 +58,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale_order']))
                     $qtyReceived = filter_var($receivedItems[$index] ?? null, FILTER_VALIDATE_INT);
                     $amountPaid = filter_var($payments[$index] ?? null, FILTER_VALIDATE_FLOAT);
                     $debts = filter_var($debtsItems[$index] ?? null, FILTER_VALIDATE_FLOAT);
+                    $discount = filter_var($discountItems[$index] ?? null, FILTER_VALIDATE_FLOAT);
                     if (!$quantity || $quantity < 1 || !$price || $price <= 0 ||
                         $qtyReceived === false || $qtyReceived < 0 || $qtyReceived > $quantity ||
-                        $amountPaid === false || $amountPaid < 0 || $debts === false || $debts < 0) {
+                        $amountPaid === false || $amountPaid < 0 || $debts === false || $debts < 0 ||
+                        $discount === false || $discount < 0) {
                         throw new RuntimeException('Enter valid values for every product.');
                     }
                     $rowTotal = round($quantity * (float)$price, 2);
-                    if ($amountPaid > $rowTotal + $debts) throw new RuntimeException('Amount paid cannot exceed Debts plus the row total.');
+                    if ($amountPaid + $discount > $rowTotal + $debts) throw new RuntimeException('Amount paid plus Discount cannot exceed Debts plus the row total.');
 
                     $difference = $quantity - (int)$existing['quantity'];
                     if ($difference > 0) {
@@ -73,16 +76,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_sale_order']))
                         if (!$stock || (int)$stock['stock_quantity'] < $difference) throw new RuntimeException('Insufficient stock for ' . ($existing['product_name'] ?? 'a product') . '.');
                     }
 
-                    $owed = max(0, $debts + $rowTotal - $amountPaid);
+                    $owed = max(0, $debts + $rowTotal - ($amountPaid + $discount));
                     $paymentStatus = $owed <= 0.009 ? 'paid' : ($amountPaid > 0 ? 'partial' : 'pending');
                     $deliveryStatus = $qtyReceived >= $quantity ? 'delivered' : 'pending';
                     $update = $db->prepare("
                         UPDATE sales
                         SET quantity = ?, sale_price = ?, sale_date = ?, qty_received = ?, qty_not_received = ?,
-                            amount_paid = ?, debts = ?, amount_owed = ?, payment_status = ?, delivery_status = ?
+                            amount_paid = ?, discount = ?, debts = ?, amount_owed = ?, payment_status = ?, delivery_status = ?
                         WHERE id = ?
                     ");
-                    $update->execute([$quantity, $price, $saleDate, $qtyReceived, max(0,$quantity-$qtyReceived), $amountPaid, $debts, $owed, $paymentStatus, $deliveryStatus, $itemId]);
+                    $update->execute([$quantity, $price, $saleDate, $qtyReceived, max(0,$quantity-$qtyReceived), $amountPaid, $discount, $debts, $owed, $paymentStatus, $deliveryStatus, $itemId]);
                     $db->prepare('UPDATE products SET stock_quantity = COALESCE(stock_quantity,0) - ? WHERE id = ?')->execute([$difference, $existing['product_id']]);
                 }
                 $db->commit();
@@ -117,6 +120,7 @@ branch_page_header('Edit Sale Order');
                     <div class="form-group"><label>Price per Unit</label><input type="number" name="prices[]" min="0.01" step="0.01" value="<?php echo number_format((float)$item['sale_price'],2,'.',''); ?>" required></div>
                     <div class="form-group"><label>Qty Received</label><input type="number" name="qty_received[]" min="0" value="<?php echo (int)$item['qty_received']; ?>" required></div>
                     <div class="form-group"><label>Amount Paid</label><input type="number" name="amount_paid[]" min="0" step="0.01" value="<?php echo number_format((float)$item['amount_paid'],2,'.',''); ?>" required></div>
+                    <div class="form-group"><label>Discount</label><input type="number" name="discounts[]" min="0" step="0.01" value="<?php echo number_format((float)($item['discount'] ?? 0),2,'.',''); ?>" required></div>
                     <div class="form-group"><label>Debts</label><input type="number" name="debts[]" min="0" step="0.01" value="<?php echo number_format((float)($item['debts'] ?? 0),2,'.',''); ?>" required></div>
                     <div class="form-group"><label>Row Total</label><input type="text" class="edit-sale-row-total" readonly value="<?php echo number_format((int)$item['quantity'] * (float)$item['sale_price'], 2); ?> XAF"></div>
                 </div>

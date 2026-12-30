@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/../includes/sales_payment_schema.php';
 branch_require_roles(['central_admin','branch_boss','branch_admin','sales_agent','cashier']);
 $db = branch_db();
 
@@ -8,6 +9,10 @@ function branchTableExistsDashboard(PDO $db, string $table): bool
     $stmt = $db->prepare("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?");
     $stmt->execute([$table]);
     return (int) $stmt->fetchColumn() > 0;
+}
+
+if (branchTableExistsDashboard($db, 'sales') && branchTableExistsDashboard($db, 'payments')) {
+    ensureSalesPaymentSchema($db);
 }
 
 function branchPeriodTotals(PDO $db, string $start, string $end): array
@@ -62,7 +67,7 @@ $weekly = branchPeriodTotals($db, $weekStart, $weekEnd);
 $monthly = branchPeriodTotals($db, $monthlyStart, $monthlyEnd);
 $yearly = branchPeriodTotals($db, $yearlyStart, $yearlyEnd);
 $outstandingDebt = branchTableExistsDashboard($db, 'sales')
-    ? (float) $db->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid,0),0)),0) FROM sales")->fetchColumn()
+    ? (float) $db->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(amount_paid,0) - COALESCE(discount,0),0)),0) FROM sales")->fetchColumn()
     : 0.0;
 $totalSuppliers = branchTableExistsDashboard($db, 'suppliers') ? (int)$db->query("SELECT COUNT(*) FROM suppliers")->fetchColumn() : 0;
 $totalWorkers = branchTableExistsDashboard($db, 'workers') ? (int)$db->query("SELECT COUNT(*) FROM workers")->fetchColumn() : 0;
@@ -72,11 +77,12 @@ if (branchTableExistsDashboard($db, 'sales')) {
         SELECT COALESCE(s.sale_order_id,s.id) AS sale_order_id,
                MAX(s.sale_date) AS sale_date,
                COALESCE(u.username,'Walk-in customer') AS customer_name,
+               MAX(s.created_by_name) AS created_by_name,
                GROUP_CONCAT(p.name ORDER BY s.id SEPARATOR ', ') AS products,
                SUM(s.quantity) AS quantity,
                SUM(s.quantity*s.sale_price) AS total,
                SUM(COALESCE(s.amount_paid,0)) AS amount_paid,
-               SUM(GREATEST(s.quantity*s.sale_price-COALESCE(s.amount_paid,0),0)) AS amount_owed
+               SUM(GREATEST(s.quantity*s.sale_price+COALESCE(s.debts,0)-COALESCE(s.amount_paid,0)-COALESCE(s.discount,0),0)) AS amount_owed
         FROM sales s
         LEFT JOIN products p ON p.id=s.product_id
         LEFT JOIN users u ON u.id=s.customer_id
@@ -122,7 +128,9 @@ branch_page_header('Dashboard');
     <div class="card"><h3>Quick Stats</h3><p>Products: <?php echo number_format($products); ?> | Sales: <?php echo number_format($salesCount); ?> | Stock Units: <?php echo number_format($stock); ?></p><p><strong>Sales Debt:</strong> <?php echo number_format($outstandingDebt,2); ?> XAF</p><p><strong>Sales Today:</strong> <?php echo number_format($todaySales); ?></p><a href="debts.php" class="btn btn-secondary">View Debts</a> <a href="financial_statements.php" class="btn btn-primary">View Financial Statements</a></div>
     <div class="card"><h3>Suppliers</h3><p>Total: <?php echo number_format($totalSuppliers); ?></p><a href="suppliers.php" class="btn btn-primary">Manage Suppliers</a></div>
     <div class="card"><h3>Workers</h3><p>Total: <?php echo number_format($totalWorkers); ?></p><a href="workers.php" class="btn btn-primary">Manage Workers</a></div>
+    <?php if (in_array(branch_role(), ['central_admin','branch_boss','branch_admin'], true)): ?>
     <div class="card"><h3>Products</h3><p>Total: <?php echo number_format($products); ?></p><a href="products.php" class="btn btn-primary">Manage Products</a></div>
+    <?php endif; ?>
     <div class="card"><h3>Sales</h3><p>Total Transactions: <?php echo number_format($salesCount); ?></p><a href="sales.php" class="btn btn-primary">View Sales</a></div>
     <div class="card"><h3>Purchases</h3><p>Supplier Orders</p><a href="purchases.php" class="btn btn-primary">Manage Purchases</a></div>
     <div class="card"><h3>Inventory</h3><p>Stock Management</p><a href="inventory.php" class="btn btn-primary">View Inventory</a></div>
@@ -166,12 +174,13 @@ branch_page_header('Dashboard');
     <div class="card" style="grid-column:span 2;">
         <h3>Recent Sales</h3>
         <div style="overflow-x:auto;">
-            <table class="table"><thead><tr><th>Order #</th><th>Date</th><th>Customer</th><th>Products</th><th>Qty</th><th>Order Total</th><th>Amount Paid</th><th>Amount Owed</th><th>Actions</th></tr></thead><tbody>
+            <table class="table"><thead><tr><th>Order #</th><th>Date</th><th>Customer</th><th>Created By</th><th>Products</th><th>Qty</th><th>Order Total</th><th>Amount Paid</th><th>Amount Owed</th><th>Actions</th></tr></thead><tbody>
             <?php foreach ($recentSales as $sale): ?>
                 <tr>
                     <td><?php echo (int)$sale['sale_order_id']; ?></td>
                     <td><?php echo branch_h($sale['sale_date']); ?></td>
                     <td><?php echo branch_h($sale['customer_name']); ?></td>
+                    <td><?php echo branch_h($sale['created_by_name'] ?? 'Unknown'); ?></td>
                     <td><?php echo branch_h($sale['products']); ?></td>
                     <td><?php echo (int)$sale['quantity']; ?></td>
                     <td><?php echo number_format((float)$sale['total'],2); ?> XAF</td>
@@ -180,7 +189,7 @@ branch_page_header('Dashboard');
                     <td><a href="sale_receipt.php?sale_id=<?php echo (int)$sale['sale_order_id']; ?>&preview=1" target="_blank" class="btn btn-secondary">Print Receipt</a></td>
                 </tr>
             <?php endforeach; ?>
-            <?php if (!$recentSales): ?><tr><td colspan="9" style="text-align:center;color:#666;">No sales recorded</td></tr><?php endif; ?>
+            <?php if (!$recentSales): ?><tr><td colspan="10" style="text-align:center;color:#666;">No sales recorded</td></tr><?php endif; ?>
             </tbody></table>
         </div>
         <a href="sales.php" class="btn btn-primary" style="margin-top:10px;">View All Sales</a>

@@ -37,11 +37,11 @@ if (branch_table_exists($db, 'sales')) {
     $stmt->execute([$startDate, $endDateExclusive]);
     $salesRevenue = (float) $stmt->fetchColumn();
 
-    $stmt = $db->prepare("SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid,0),0)),0) FROM sales WHERE sale_date >= ? AND sale_date < ?");
+    $stmt = $db->prepare("SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(amount_paid,0) - COALESCE(discount,0),0)),0) FROM sales WHERE sale_date >= ? AND sale_date < ?");
     $stmt->execute([$startDate, $endDateExclusive]);
     $salesOwed = (float) $stmt->fetchColumn();
 
-    $accountsReceivable = (float) $db->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price - COALESCE(amount_paid,0),0)),0) FROM sales")->fetchColumn();
+    $accountsReceivable = (float) $db->query("SELECT COALESCE(SUM(GREATEST(quantity * sale_price + COALESCE(debts,0) - COALESCE(amount_paid,0) - COALESCE(discount,0),0)),0) FROM sales")->fetchColumn();
 }
 if (branch_table_exists($db, 'purchases')) {
     $stmt = $db->prepare("SELECT COALESCE(SUM(quantity * purchase_price),0), COALESCE(SUM(amount_paid),0), COALESCE(SUM(GREATEST(quantity * purchase_price - COALESCE(amount_paid,0),0)),0) FROM purchases WHERE purchase_date >= ? AND purchase_date < ?");
